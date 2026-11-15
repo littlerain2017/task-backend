@@ -889,6 +889,13 @@ async def writing_web_page():
         return HTMLResponse(f.read(), headers=NO_CACHE)
 
 
+@app.get("/writing/favicon.png")
+async def writing_favicon():
+    from fastapi.responses import FileResponse
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "writing_favicon.png")
+    return FileResponse(path, media_type="image/png")
+
+
 @app.get("/writing/shelf-bg.jpg")
 async def writing_shelf_bg():
     from fastapi.responses import FileResponse
