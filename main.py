@@ -1,4 +1,4 @@
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 import httpx
 import sqlite3
@@ -894,6 +894,36 @@ async def writing_favicon():
     from fastapi.responses import FileResponse
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "writing_favicon.png")
     return FileResponse(path, media_type="image/png")
+
+
+# 手机主屏幕 App（PWA）：只要 manifest + 图标，不加 service worker——
+# /write 故意 no-cache，离线缓存会和云端版本校验打架。
+APP_ICON_SIZES = {180, 512}
+
+
+@app.get("/writing/app-icon-{size}.png")
+async def writing_app_icon(size: int):
+    from fastapi.responses import FileResponse
+    if size not in APP_ICON_SIZES:
+        raise HTTPException(status_code=404)
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), f"app_icon_{size}.png")
+    return FileResponse(path, media_type="image/png")
+
+
+@app.get("/writing/manifest.webmanifest")
+async def writing_manifest():
+    from fastapi.responses import JSONResponse
+    manifest = {
+        "name": "Writing Machine",
+        "short_name": "写作",
+        "start_url": "/write",
+        "scope": "/write",
+        "display": "standalone",
+        "background_color": "#171512",
+        "theme_color": "#171512",
+        "icons": [{"src": "/writing/app-icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"}],
+    }
+    return JSONResponse(manifest, media_type="application/manifest+json")
 
 
 @app.get("/writing/shelf-bg.jpg")
