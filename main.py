@@ -914,11 +914,16 @@ async def writing_app_icon(size: int):
 async def writing_manifest():
     from fastapi.responses import JSONResponse
     manifest = {
+        "id": "/write",  # 与 start_url 一致＝已装的 App 身份不变，不用重装
         "name": "Writing Machine",
         "short_name": "写作",
+        "description": "写作、批注、同步到电脑书稿文件夹",
         "start_url": "/write",
         "scope": "/write",
         "display": "standalone",
+        "display_override": ["window-controls-overlay", "standalone"],
+        # 再点一次图标＝切回已开的窗口，不开第二个——两个窗口同时改一章会互相冲突
+        "launch_handler": {"client_mode": ["focus-existing", "auto"]},
         "background_color": "#171512",
         "theme_color": "#171512",
         "icons": [{"src": "/writing/app-icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"}],

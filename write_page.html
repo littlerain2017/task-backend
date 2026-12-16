@@ -795,6 +795,33 @@
     overflow: hidden;
   }
   #shelfView.open { display: block; }
+
+  /* ===== 电脑 App：隐藏标题栏（Window Controls Overlay） =====
+     顶栏直接当标题栏用：整条可拖动窗口，按钮/下拉框除外；
+     左右让出系统窗口按钮（macOS 红绿灯在左，Windows 在右）。
+     只在 App 窗口里生效，浏览器标签页里这段完全不起作用。 */
+  .wco-drag { display: none; }
+  @media (display-mode: window-controls-overlay) {
+    header {
+      app-region: drag;
+      -webkit-app-region: drag;
+      padding-left: env(titlebar-area-x, 0px);
+      padding-right: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw));
+    }
+    header button, header select, header .wordmark, #moreMenu {
+      app-region: no-drag;
+      -webkit-app-region: no-drag;
+    }
+    .wco-drag {
+      display: block;
+      position: absolute;
+      top: 0; left: 0; right: 0;
+      height: env(titlebar-area-height, 32px);
+      z-index: 3;
+      app-region: drag;
+      -webkit-app-region: drag;
+    }
+  }
   /* 底层：银河全景（ESO 360° panorama），压暗调灰做深空底 */
   #shelfBg {
     position: absolute;
@@ -1152,6 +1179,7 @@
   </div>
 
   <div id="shelfView">
+    <div class="wco-drag"></div>
     <img id="shelfBg" src="/writing/shelf-bg.jpg" alt="">
     <canvas id="starCanvas"></canvas>
     <div class="shelf-content">
@@ -1947,6 +1975,18 @@ function setSync(text, cls) {
   $("syncDot").className = "sync-dot " + (cls || "");
 }
 
+/* 装成 App 后，窗口标题栏 / ⌘` 切窗口时显示的就是 document.title */
+function setWindowTitle(label) {
+  document.title = label ? `${label} — Writing Machine` : "Writing Machine";
+}
+
+/* Dock / 任务栏图标上的小红点 = 还有字没存上云端。只跟 save() 的成败走，
+   不跟 setSync 走——那里的 err 还包括「书名不能含斜杠」这类提示，不代表丢字。 */
+function setUnsyncedBadge(on) {
+  if (!("setAppBadge" in navigator)) return;
+  (on ? navigator.setAppBadge() : navigator.clearAppBadge()).catch(() => {});
+}
+
 function setTodayDelta(delta) {
   if (typeof delta !== "number") return;
   $("todayDelta").textContent = `${delta >= 0 ? "+" : ""}${delta.toLocaleString()}`;
@@ -2376,6 +2416,7 @@ document.addEventListener("mousemove", (e) => {
 
 async function openShelf() {
   if (dirty) await save();
+  setWindowTitle("书架");
   renderShelfView();
   $("shelfView").classList.add("open");
   startCosmos();
@@ -2526,6 +2567,7 @@ async function openDoc(name) {
               highlights: data.highlights || [] };
   noteDeletes = 0;
   currentBook = bookOf(name);
+  setWindowTitle(`${fileLabel(name)} · ${bookLabel(currentBook)}`);
   localStorage.setItem("writing_book", currentBook);
   localStorage.setItem("writing_last_doc", name);
   const lastDocs = JSON.parse(localStorage.getItem("writing_last_docs") || "{}");
@@ -3272,6 +3314,7 @@ async function save() {
     });
     if (data.ok) {
       dirty = false;
+      setUnsyncedBadge(false);
       current.baseContent = content;   // 护栏基线
       noteDeletes = 0;
       current.updatedAt = data.updatedAt;
@@ -3295,6 +3338,7 @@ async function save() {
     }
   } catch (e) {
     setSync(`同步失败：${e.message}（8 秒后重试）`, "err");
+    setUnsyncedBadge(true);
     clearTimeout(saveTimer);
     saveTimer = setTimeout(save, 8000);
   }
@@ -3393,6 +3437,7 @@ async function boot() {
       await restoreRevisionView();
       return;
     }
+    setWindowTitle("书架");
     renderShelfView();
     $("shelfView").classList.add("open");
     startCosmos();
