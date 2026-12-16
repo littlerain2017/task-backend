@@ -208,6 +208,22 @@
     transition: all 0.2s;
   }
   .btn:hover { color: var(--gold-bright); border-color: rgba(211, 178, 92, 0.45); }
+  .btn:focus-visible { outline: 1px solid var(--gold); outline-offset: 2px; }
+  /* 顶栏按钮按用途分两组，和章节导航同一套分段控件语言（一圈边框、内部发丝分隔）：
+     左组是写作时手边的工具；右组是审阅和 AI 顾问，字色压低一档，不跟正文抢。 */
+  .btn-group {
+    display: flex;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    overflow: hidden;
+  }
+  .btn-group .btn { border: none; border-radius: 0; }
+  .btn-group .btn + .btn { border-left: 1px solid var(--line); }
+  .btn-group .btn:hover { background: rgba(211, 178, 92, 0.08); }
+  .btn-group .btn:focus-visible { outline-offset: -2px; }
+  .btn-group.quiet .btn { color: var(--muted); }
+  .btn-group.quiet .btn:hover { color: var(--gold-bright); }
+  .btn-group .btn.on { color: var(--gold); background: rgba(211, 178, 92, 0.10); }
 
   /* ===== 元信息条 ===== */
   .meta {
@@ -226,24 +242,6 @@
   .meta b { color: var(--gold); font-weight: 500; }
   .dot-sep { opacity: 0.5; margin: 0 6px; }
 
-  /* 实时字数：右上角悬浮胶囊（与右下角计时器同款） */
-  .count-pill {
-    position: fixed;
-    top: 72px;
-    right: 24px;
-    z-index: 20;
-    background: rgba(0, 0, 0, 0.35);
-    backdrop-filter: blur(12px);
-    -webkit-backdrop-filter: blur(12px);
-    border: 1px solid var(--gold-line);
-    border-radius: 999px;
-    padding: 8px 18px;
-    font-size: 13px;
-    color: var(--muted);
-    letter-spacing: 0.02em;
-    white-space: nowrap;
-  }
-  .count-pill b { color: var(--gold); font-weight: 500; font-variant-numeric: tabular-nums; }
   .sync { display: flex; align-items: center; gap: 8px; }
   .sync-dot {
     width: 6px;
@@ -305,6 +303,12 @@
     color: var(--faint, #55503f);
     letter-spacing: 0.5em;
     margin: 2.2em 0;
+  }
+  /* Markdown 表格行：一条极淡的底色把整张表连成一块，读起来不再是散落的竖线 */
+  #editor .line.tr {
+    /* 只铺在正文字幅上（两侧各多出 1.5ch），不铺进 --side 留白 */
+    background: linear-gradient(rgba(211, 178, 92, 0.04), rgba(211, 178, 92, 0.04))
+                center / calc(100% - 2 * max(0px, var(--side, 8ch) - 1.5ch)) 100% no-repeat;
   }
   #editor .line.blank { margin: 0 0 var(--para-gap, 0em); text-indent: 0; }
   #editor.focus-on .line.dim { opacity: 0.28; }
@@ -558,6 +562,7 @@
     color: var(--muted);
     white-space: nowrap;
   }
+  .timer .t-num.today { color: var(--gold); }
   .timer .clock {
     font-size: 22px;
     font-weight: 500;
@@ -1030,7 +1035,9 @@
     .meta { padding: 16px 16px 0; }
     #editor { padding: 32px 16px 45vh; }
     .timer { bottom: 14px; right: 12px; gap: 9px; padding: 7px 8px 7px 13px; }
-    .count-pill { top: 60px; right: 12px; padding: 6px 13px; font-size: 12px; }
+    .timer .t-label { font-size: 11px; letter-spacing: 0.02em; }
+    .timer .t-num { font-size: 15px; }
+    .timer .clock { font-size: 17px; }
   }
 </style>
 </head>
@@ -1069,11 +1076,15 @@
         <button class="cb-arrow next" id="nextDoc" onclick="gotoSibling(1)" title="下一章（⌘⇧&gt;）">›</button>
       </div>
       <div class="actions">
-        <button class="btn" id="revisionBtn" onclick="toggleRevisionPanel()" title="按轮次查看修改并跨章节跳转">本轮修改</button>
-        <button class="btn" onclick="addNote()" title="给当前段落写一条批注（⌘/）">批注</button>
-        <button class="btn" onclick="toggleMark()" title="标记/取消标记当前段落（⌘M），⌘⇧M 跳转书签">标记</button>
-        <button class="btn" id="advisorBtn" onclick="toggleAdvisor()" title="科幻顾问：问设定 / 查冲突">顾问</button>
-        <button class="btn" id="refBtn" onclick="toggleRef()" title="剧本参考顾问：给这几场找参考 / 卡住了。选中后按 ⌥R 可直接问">参考</button>
+        <div class="btn-group" role="group" aria-label="写作工具">
+          <button class="btn" onclick="addNote()" title="给当前段落写一条批注（⌘/）">批注</button>
+          <button class="btn" onclick="toggleMark()" title="标记/取消标记当前段落（⌘M），⌘⇧M 跳转书签">标记</button>
+        </div>
+        <div class="btn-group quiet" role="group" aria-label="审阅与顾问">
+          <button class="btn" id="revisionBtn" onclick="toggleRevisionPanel()" title="按轮次查看修改并跨章节跳转">本轮修改</button>
+          <button class="btn" id="advisorBtn" onclick="toggleAdvisor()" title="科幻顾问：问设定 / 查冲突">顾问</button>
+          <button class="btn" id="refBtn" onclick="toggleRef()" title="剧本参考顾问：给这几场找参考 / 卡住了。选中后按 ⌥R 可直接问">参考</button>
+        </div>
         <div class="more-wrap">
           <button class="btn" onclick="toggleMore()" title="更多">⋯</button>
           <div id="moreMenu">
@@ -1092,11 +1103,6 @@
     </div>
   </header>
 
-  <!-- 今日新增：右上角常驻（与小程序大数字同源） -->
-  <div class="count-pill">
-    今日 <b id="todayDelta">+0</b> 字
-  </div>
-
   <div class="meta">
     <div>中文 <b id="cjkCount">0</b> 字 <span class="dot-sep">·</span> 英文 <b id="enCount">0</b> 词<span id="pageInfo" style="display:none"><span class="dot-sep">·</span>约 <b id="pageCount">1</b> 页 / <b id="minCount">1</b> 分钟</span></div>
     <div class="sync">
@@ -1107,7 +1113,14 @@
 
   <main id="editor" contenteditable="true" spellcheck="false"></main>
 
+  <!-- 今日新增（与小程序大数字同源）原是右上角单独一颗胶囊，并进这里：
+       常驻的数字只留一处，也不再在手机上压住顶栏按钮 -->
   <div class="timer">
+    <span class="t-seg" title="今天新增的字数，与小程序里的大数字同源">
+      <span class="t-label">今日</span>
+      <span class="t-num today" id="todayDelta">+0</span>
+    </span>
+    <span class="t-div"></span>
     <span class="t-seg" title="本章净稿字数：不含批注，也不含已划删除线的内容">
       <span class="t-label">本章净字</span>
       <span class="t-num" id="netCount">0</span>
@@ -1672,6 +1685,7 @@ function toggleScriptMode() {
   applyMode();
   reclassify();
   applyMarks();      // reclassify 会覆写 className，marked 类要重新贴回来
+  renderHighlights();   // 剧本模式不调淡 Markdown 记号，切换后重画
   renderCounts();
 }
 
@@ -1737,6 +1751,7 @@ function classify(text) {
   if (/^---+\s*$/.test(text)) return "rule";
   if (/^#\s/.test(text)) return "h1";
   if (/^#{2,}\s/.test(text)) return "h2";
+  if (/^\s*\|/.test(text)) return "tr";
   if (text.trim() === "") return "blank";
   return "";
 }
@@ -2826,6 +2841,30 @@ function relocateHighlight(h, blocks) {
   return hits.reduce((a, c) => (near(c) < near(a) ? c : a));
 }
 
+/* MDSYNTAX_START —— 纯函数，test_md_syntax.js 直接从这里抽出来测 */
+/** 一行里哪些字符是 Markdown 记号，返回 [起, 止) 区间。只用来调淡颜色
+    （走 mk 高亮层，零 DOM 改动）：字符原样留在正文里，保存的内容一个字不变。 */
+const MD_TABLE_SEP_RE = /^\s*\|?(\s*:?-{3,}:?\s*\|)+\s*(:?-{3,}:?\s*)?$/;
+const MD_INLINE_RE = /\*\*(?=\S)[^*\n]+?\*\*|<br\s*\/?>/g;
+function mdSyntaxRanges(text) {
+  const out = [];
+  const head = /^(#{1,6}\s+|\s*(?:>|[-*+]|\d+\.)\s+)/.exec(text);
+  if (head) out.push([0, head[0].length]);
+  if (/^\s*\|/.test(text)) {
+    if (MD_TABLE_SEP_RE.test(text)) return [[0, text.length]];   // | --- | --- | 整行都是记号
+    for (let i = 0; i < text.length; i++) if (text[i] === "|") out.push([i, i + 1]);
+  }
+  MD_INLINE_RE.lastIndex = 0;
+  let m;
+  while ((m = MD_INLINE_RE.exec(text))) {
+    const a = m.index, b = a + m[0].length;
+    if (m[0][0] === "<") out.push([a, b]);
+    else out.push([a, a + 2], [b - 2, b]);
+  }
+  return out;
+}
+/* MDSYNTAX_END */
+
 /** 重画全部标记。用 CSS Custom Highlight API——零 DOM 改动，撤销栈完好。 */
 function renderHighlights() {
   if (!window.CSS || !CSS.highlights) return;   // 不支持就只是不显示标记，正文不受影响
@@ -2836,7 +2875,8 @@ function renderHighlights() {
     if (r) bucket[layer].push(r);
   };
 
-  // 先过一遍正文：收集段落，顺带把写在正文里的删除线画掉
+  // 先过一遍正文：收集段落，顺带把写在正文里的删除线画掉、Markdown 符号调淡
+  const scriptOn = isScriptMode();
   const blocks = [];
   editor.childNodes.forEach((node) => {
     if (node.nodeType !== Node.ELEMENT_NODE || isNote(node)) return;
@@ -2852,6 +2892,8 @@ function renderHighlights() {
       add("mk", node, b - 2, b);
       add("strike", node, a + 2, b - 2);
     }
+    // 剧本模式下 # | ** 之类可能就是台词本身，不碰
+    if (!scriptOn) mdSyntaxRanges(text).forEach(([a, b]) => add("mk", node, a, b));
     blocks.push({ node, text, i: blocks.length, strikes });
   });
 
