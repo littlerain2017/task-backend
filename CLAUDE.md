@@ -143,6 +143,16 @@ watcher 是单文件分发的（`/writing/watcher.py`），不能 import，所�
 批注格式：`<!-- 批注 2026-09-10 14:32 | 内容 -->`，换行存成 `\n`，`-->` 转义成 `--\>`。
 剥离规则在两处，**改一处必须改另一处**：前端 `stripNotes()`、后端 `writing_logic.strip_notes()`。
 
+## 英文自动纠错（2026-12-20）
+
+停笔 2.5 秒后把刚改的段落送 `POST /writing/grammar`（Kimi `MOONSHOT_REF_MODEL`，关思考）。
+- **只画不改**：建议画在 `gram` 高亮层（和删除线同一套 Highlight API，零 DOM 改动）；
+  她点「改成这个」才用 `execCommand("insertText")` 替换，⌘Z 可撤回。
+- 建议卡 `#gramPop` **必须在 `#editor` 外面**——编辑器里的节点都会被存成正文。
+- 服务端 `grammar_logic.parse_grammar_issues` 兜底：含中文的建议、在原文里找不到或出现不止一次的，一律丢弃。
+- 打开文档不自动检查（省钱）；整章检查在「⋯ → 检查本章英文」；开关在阅读舒适度里（`prefs.grammar`）。
+- 测试：`python3 -m unittest test_grammar_logic`、`node test_grammar_ui.js`（需 Playwright，同 test_revision_batches）。
+
 ## 部署与验证
 
 ### Revision batch navigation
