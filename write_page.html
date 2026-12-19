@@ -443,6 +443,36 @@
     color: var(--muted);
   }
   ::highlight(mk) { color: rgba(95, 88, 73, 0.55); }
+  ::highlight(gram) {
+    text-decoration: underline wavy;
+    text-decoration-color: var(--hl-cyan, #79c3c3);
+    text-decoration-thickness: 1px;
+  }
+  #gramPop {
+    position: fixed;
+    z-index: 45;
+    display: none;
+    max-width: min(360px, calc(100vw - 24px));
+    background: var(--header);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+    border: 1px solid var(--gold-line);
+    border-radius: 10px;
+    padding: 12px 14px;
+    box-shadow: 0 18px 46px rgba(0, 0, 0, 0.5);
+    font-size: 13.5px;
+    color: var(--ink-soft);
+  }
+  #gramPop.open { display: block; }
+  #gramPop .gp-line { font-family: "Courier Prime", "Courier New", monospace; line-height: 1.6; word-break: break-word; }
+  #gramPop s { color: var(--muted); text-decoration-color: var(--red); }
+  #gramPop .gp-arrow { color: var(--muted); margin: 0 8px; }
+  #gramPop b { color: var(--hl-cyan, #79c3c3); font-weight: 700; }
+  #gramPop .gp-why { color: var(--muted); font-size: 12.5px; margin: 4px 0 10px; }
+  #gramPop .gp-why:empty { display: none; }
+  #gramPop .gp-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+  #gramPop .btn { padding: 6px 12px; font-size: 13px; }
+  #gramPop .gp-ghost { border-color: transparent; color: var(--muted); }
   ::highlight(hl-red)    { color: var(--hl-red, #e6897a); }
   ::highlight(hl-amber)  { color: var(--hl-amber, #e0a860); }
   ::highlight(hl-green)  { color: var(--hl-green, #8fc99a); }
@@ -1093,6 +1123,7 @@
             <button onclick="runMore(togglePrefs)">阅读舒适度 ⌘D</button>
             <hr>
             <button onclick="runMore(newDoc)">新建章节</button>
+            <button onclick="runMore(checkChapterGrammar)">检查本章英文</button>
             <button onclick="runMore(copyDoc)">复制全文</button>
             <button onclick="runMore(shareBook)">分享这本书</button>
             <hr>
@@ -1112,6 +1143,17 @@
   </div>
 
   <main id="editor" contenteditable="true" spellcheck="false"></main>
+
+  <!-- 英文纠错建议卡。必须放在 #editor 外面：编辑器里的每个节点都会被存成正文 -->
+  <div id="gramPop" role="dialog" aria-label="英文纠错建议">
+    <div class="gp-line"><s id="gpFrom"></s><span class="gp-arrow">→</span><b id="gpTo"></b></div>
+    <div class="gp-why" id="gpWhy"></div>
+    <div class="gp-actions">
+      <button class="btn" id="gpApply">改成这个</button>
+      <button class="btn" id="gpAll" hidden></button>
+      <button class="btn gp-ghost" id="gpIgnore">忽略</button>
+    </div>
+  </div>
 
   <!-- 今日新增（与小程序大数字同源）原是右上角单独一颗胶囊，并进这里：
        常驻的数字只留一处，也不再在手机上压住顶栏按钮 -->
@@ -1235,6 +1277,10 @@
       <span>专注模式</span>
       <input type="checkbox" id="focusToggle" onchange="setPref('focus', this.checked)" style="accent-color: var(--gold);">
     </div>
+    <div class="switch" title="停笔两秒后自动检查刚写的那段英文，有问题的地方画蓝色波浪线，点一下看建议">
+      <span>英文自动纠错</span>
+      <input type="checkbox" id="grammarToggle" onchange="setPref('grammar', this.checked); hideGramPop(); renderHighlights();" style="accent-color: var(--gold);">
+    </div>
   </div>
 
 <script>
@@ -1352,7 +1398,7 @@ const PREFS_TYPO = { fontSize: 15, measure: 74, tracking: 0, leading: 1.6, paraG
 // 版本号必须在合并默认值**之前**读：旧存档没有 v 字段，先合并的话
 // 默认里的 v 会补进去，检查就永远不触发。
 const storedPrefs = JSON.parse(localStorage.getItem("writing_prefs") || "{}");
-let prefs = Object.assign({ tone: "暖黑", focus: true }, PREFS_TYPO, storedPrefs, { v: PREFS_V });
+let prefs = Object.assign({ tone: "暖黑", focus: true, grammar: true }, PREFS_TYPO, storedPrefs, { v: PREFS_V });
 // v1 存的是散文口径（19px / 行距 2.05 / 字距 0.05 / 段距 1.1em / 行宽 760px）。
 // 这些值全都落在新滑块范围内，靠数值分辨不出新旧，只能靠版本号一次性重置。
 // 色调与专注模式是个人偏好、与排版无关，保留。
@@ -1393,6 +1439,7 @@ function applyPrefs() {
   $("paraGapRange").value = prefs.paraGap;
   $("sideRange").value = prefs.side;
   $("focusToggle").checked = prefs.focus;
+  $("grammarToggle").checked = prefs.grammar !== false;
   document.querySelectorAll(".tone").forEach((el) =>
     el.classList.toggle("active", el.dataset.tone === prefs.tone));
   if (current && isScriptMode()) updatePageInfo();   // 行高变了，页数要跟着重算
@@ -2572,6 +2619,7 @@ async function loadList() {
 
 async function openDoc(name) {
   if (dirty) await save();
+  hideGramPop();
   const data = await api("/writing/docs/get", { name });
   if (!data.ok) {
     setSync(`打开失败：${data.error}`, "err");
@@ -2796,7 +2844,7 @@ const HL_COLORS = ["red", "amber", "green", "cyan", "violet", "ask"];
 // 把存储的高亮渲染进段落（重建 innerHTML，只对非当前光标所在段安全调用）
 const STRIKE_RE = /~~([^~\n]+)~~/g;
 const HL_LAYERS = HL_COLORS.map((c) => "hl-" + c);
-const MARK_LAYERS = HL_LAYERS.concat(["strike", "mk"]);
+const MARK_LAYERS = HL_LAYERS.concat(["strike", "mk", "gram"]);
 
 /** 段落序号。口径必须和 renderHighlights 里 blocks 的编号一致——
     都跳过批注和空行，否则自愈时的「离原位置最近」会算歪。 */
@@ -2865,6 +2913,196 @@ function mdSyntaxRanges(text) {
 }
 /* MDSYNTAX_END */
 
+/* ===== 英文自动纠错 =====
+   停笔 2.5 秒后，把刚改过的段落送去 /writing/grammar；建议只画蓝色波浪线（gram 高亮层，
+   零 DOM 改动），**她点「改成这个」才动正文**，而且走 execCommand，⌘Z 能撤回。
+   结果按段落原文缓存：同样的文字不重复检查，段落一改，旧结果自然对不上、不再画。 */
+const GRAMMAR_IDLE_MS = 2500;
+const GRAMMAR_MAX_CHARS = 3000;     // 与后端 GRAMMAR_MAX_CHARS 一致
+const GRAMMAR_CACHE_MAX = 400;
+const GRAMMAR_HAS_EN = /[A-Za-z]{2,}/;
+const grammarCache = new Map();     // 段落原文 → issues
+const grammarPending = new Set();   // 等着检查的段落节点
+let grammarTimer = null;
+let grammarRunning = false;
+const grammarIgnored = new Set(JSON.parse(localStorage.getItem("writing_grammar_ignore") || "[]"));
+const gramKey = (i) => `${i.original}→${i.suggestion}`;
+
+function grammarWanted(block) {
+  if (prefs.grammar === false || !current || current.readonly) return false;
+  if (!block || !editor.contains(block) || isNote(block)) return false;
+  const text = block.textContent;
+  return GRAMMAR_HAS_EN.test(text) && text.length <= GRAMMAR_MAX_CHARS && !grammarCache.has(text);
+}
+
+function queueGrammar(block) {
+  if (!grammarWanted(block)) return;
+  grammarPending.add(block);
+  clearTimeout(grammarTimer);
+  grammarTimer = setTimeout(runGrammar, GRAMMAR_IDLE_MS);
+}
+
+/** 逐段检查。onProgress 只给「检查本章英文」用；自动检查静默进行，失败也不打扰写作。 */
+async function runGrammar(onProgress) {
+  if (grammarRunning) return;
+  grammarRunning = true;
+  let done = 0, failed = 0;
+  try {
+    while (grammarPending.size) {
+      const block = grammarPending.values().next().value;
+      grammarPending.delete(block);
+      if (!grammarWanted(block)) continue;
+      const text = block.textContent;
+      try {
+        const data = await api("/writing/grammar", { text });
+        if (data.ok) {
+          grammarCache.set(text, data.issues);
+          if (grammarCache.size > GRAMMAR_CACHE_MAX) grammarCache.delete(grammarCache.keys().next().value);
+        } else if (data.busy) {
+          grammarPending.add(block);               // 服务端排队满了：歇一下再来
+          await new Promise((r) => setTimeout(r, 3000));
+        } else { failed++; console.warn("[纠错]", data.error); }
+      } catch (e) { failed++; console.warn("[纠错] 请求失败", e); }
+      done++;
+      if (onProgress) onProgress(done, failed);
+      renderHighlights();
+    }
+  } finally {
+    grammarRunning = false;
+  }
+  return { done, failed };
+}
+
+async function checkChapterGrammar() {
+  if (!current) return;
+  if (prefs.grammar === false) { setSync("英文自动纠错已关（阅读舒适度里打开）", "err"); return; }
+  editor.childNodes.forEach((n) => { if (n.nodeType === Node.ELEMENT_NODE && grammarWanted(n)) grammarPending.add(n); });
+  const total = grammarPending.size;
+  if (!total) { setSync(countGrammarIssues() ? `本章英文已检查，${countGrammarIssues()} 处可改` : "本章英文没发现问题", "ok"); return; }
+  clearTimeout(grammarTimer);
+  setSync(`英文检查 0/${total}…`, "busy");
+  const res = await runGrammar((d) => setSync(`英文检查 ${d}/${total}…`, "busy"));
+  if (!res) return;   // 另一轮还在跑，它跑完会自己画
+  const n = countGrammarIssues();
+  setSync(res.failed ? `检查完 ${total - res.failed}/${total} 段，${n} 处可改（${res.failed} 段没查成，稍后再试）`
+                     : (n ? `英文检查完成：${n} 处可改，点蓝色波浪线看建议` : "本章英文没发现问题"),
+          res.failed ? "err" : "ok");
+}
+
+function countGrammarIssues() {
+  let n = 0;
+  editor.childNodes.forEach((node) => {
+    if (node.nodeType === Node.ELEMENT_NODE && !isNote(node)) n += grammarSpans(node.textContent).length;
+  });
+  return n;
+}
+
+/** 某段文字里还要画的建议 → [{a, b, issue}]。划了删除线的文字不提示（要删的不必改）。 */
+function grammarSpans(text) {
+  const issues = grammarCache.get(text);
+  if (!issues || !issues.length) return [];
+  const strikes = [];
+  STRIKE_RE.lastIndex = 0;
+  let m;
+  while ((m = STRIKE_RE.exec(text))) strikes.push([m.index, m.index + m[0].length]);
+  const out = [];
+  issues.forEach((issue) => {
+    if (grammarIgnored.has(gramKey(issue))) return;
+    const a = text.indexOf(issue.original);
+    if (a < 0) return;
+    const b = a + issue.original.length;
+    if (strikes.some(([x, y]) => a < y && b > x)) return;
+    out.push({ a, b, issue });
+  });
+  return out;
+}
+
+/* --- 建议卡 --- */
+let gramPopState = null;   // { block, text, hit }
+
+function hideGramPop() {
+  gramPopState = null;
+  $("gramPop").classList.remove("open");
+}
+
+function caretOffsetIn(block) {
+  const sel = document.getSelection();
+  if (!sel || !sel.rangeCount || !block.contains(sel.anchorNode)) return -1;
+  const r = document.createRange();
+  r.setStart(block, 0);
+  r.setEnd(sel.anchorNode, sel.anchorOffset);
+  return r.toString().length;
+}
+
+function showGramPop(block, hit) {
+  const r = rangeInBlock(block, hit.a, hit.b);
+  if (!r) return;
+  const rect = r.getBoundingClientRect();
+  const pop = $("gramPop");
+  const spans = grammarSpans(block.textContent);
+  $("gpFrom").textContent = hit.issue.original;
+  $("gpTo").textContent = hit.issue.suggestion;
+  $("gpWhy").textContent = hit.issue.reason || "";
+  $("gpAll").hidden = spans.length < 2;
+  $("gpAll").textContent = `本段 ${spans.length} 处全改`;
+  gramPopState = { block, text: block.textContent, hit };
+  pop.classList.add("open");
+  const w = pop.offsetWidth, h = pop.offsetHeight;
+  const below = rect.bottom + 8 + h < window.innerHeight;
+  pop.style.left = Math.max(12, Math.min(rect.left, window.innerWidth - w - 12)) + "px";
+  pop.style.top = (below ? rect.bottom + 8 : Math.max(12, rect.top - h - 8)) + "px";
+}
+
+/** 真正改字：选中那一段原文，用 execCommand 换掉——和她自己打字走同一条路，
+    触发同一个 input 事件（保存、计数、重新排队检查），撤销栈也完好。 */
+function applyGrammar(all) {
+  const st = gramPopState;
+  hideGramPop();
+  if (!st || !editor.contains(st.block) || st.block.textContent !== st.text) {
+    setSync("这段刚改过，建议已过期，停笔后会重新检查", "err");
+    return;
+  }
+  if (current && current.readonly) { setSync("只读文件不能改", "err"); return; }
+  // 从后往前改：前面的偏移不会被后面的替换挪动
+  const targets = (all ? grammarSpans(st.text) : [st.hit]).sort((x, y) => y.a - x.a);
+  editor.focus();
+  const sel = document.getSelection();
+  targets.forEach((g) => {
+    const r = rangeInBlock(st.block, g.a, g.b);
+    if (!r) return;
+    sel.removeAllRanges();
+    sel.addRange(r);
+    document.execCommand("insertText", false, g.issue.suggestion);
+  });
+  setSync(targets.length > 1 ? `已改 ${targets.length} 处（⌘Z 可撤回）` : "已改（⌘Z 可撤回）", "ok");
+}
+
+function ignoreGrammar() {
+  const st = gramPopState;
+  hideGramPop();
+  if (!st) return;
+  grammarIgnored.add(gramKey(st.hit.issue));
+  localStorage.setItem("writing_grammar_ignore", JSON.stringify([...grammarIgnored].slice(-500)));
+  renderHighlights();
+}
+
+$("gpApply").addEventListener("click", () => applyGrammar(false));
+$("gpAll").addEventListener("click", () => applyGrammar(true));
+$("gpIgnore").addEventListener("click", ignoreGrammar);
+// mousedown 时别让编辑器失焦，否则按钮一按选区就没了
+$("gramPop").addEventListener("mousedown", (e) => e.preventDefault());
+
+editor.addEventListener("click", () => {
+  const sel = document.getSelection();
+  const block = sel && sel.isCollapsed ? caretBlock() : null;
+  const off = block ? caretOffsetIn(block) : -1;
+  const hit = off >= 0 && prefs.grammar !== false
+    ? grammarSpans(block.textContent).find((g) => off >= g.a && off <= g.b) : null;
+  if (hit) showGramPop(block, hit); else hideGramPop();
+});
+window.addEventListener("scroll", hideGramPop, { passive: true });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") hideGramPop(); });
+
 /** 重画全部标记。用 CSS Custom Highlight API——零 DOM 改动，撤销栈完好。 */
 function renderHighlights() {
   if (!window.CSS || !CSS.highlights) return;   // 不支持就只是不显示标记，正文不受影响
@@ -2894,6 +3132,7 @@ function renderHighlights() {
     }
     // 剧本模式下 # | ** 之类可能就是台词本身，不碰
     if (!scriptOn) mdSyntaxRanges(text).forEach(([a, b]) => add("mk", node, a, b));
+    if (prefs.grammar !== false) grammarSpans(text).forEach((g) => add("gram", node, g.a, g.b));
     blocks.push({ node, text, i: blocks.length, strikes });
   });
 
@@ -3161,6 +3400,8 @@ editor.addEventListener("input", (e) => {
   applyMarks();
   renderHighlights();   // 零 DOM 改动，每次输入都能安全重画
   renderCounts();
+  hideGramPop();
+  queueGrammar(caretBlock());
   setSync("编辑中…", "busy");
   clearTimeout(saveTimer);
   saveTimer = setTimeout(save, SAVE_DEBOUNCE_MS);
