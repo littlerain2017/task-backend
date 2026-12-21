@@ -143,6 +143,18 @@ watcher 是单文件分发的（`/writing/watcher.py`），不能 import，所�
 批注格式：`<!-- 批注 2026-09-10 14:32 | 内容 -->`，换行存成 `\n`，`-->` 转义成 `--\>`。
 剥离规则在两处，**改一处必须改另一处**：前端 `stripNotes()`、后端 `writing_logic.strip_notes()`。
 
+## 脚注（2026-12-21）
+
+给读者看的，和批注是两回事。存成 Markdown 通用写法：正文 `[^1]`，章末 `[^1]: 内容`（一条一行）。
+- **不计字数**（她定的），前端 `stripFootnotes()`、后端 `strip_footnotes()`，**改一处必须改另一处**。
+- 屏幕上 `[^1]` 包在 `<span class="fn" contenteditable=false>` 里，原文字号压成 0、用 `::before` 画角标。
+  原文必须留在里面：DOM 是正文唯一真源。`.fn` 的 `white-space: pre` 别删，否则 Chrome 打一个字就丢光标。
+- 显示的编号按正文出现顺序现排（`renumberFootnotes`，只改属性），**稿子里的号码不改**。
+- 粘贴、手打、划删除线后出现的裸 `[^1]` 由 `wrapRawFootnotes` 晚一拍补成角标（execCommand 不能嵌套在 input 事件里）。
+- 角标删了、内容写过的脚注留着，标「正文里已删」；只有内容为空的才自动收掉。
+- 还原光标一律用 `setCaret()`，不要自己拿文本偏移去 setStart，会掉进记号里。
+- 分享页：没人引用的、没写内容的不显示。测试 `node test_footnotes.js`（需 Playwright）。
+
 ## 英文检查（2026-12-21 起全本地）
 
 用开源的 Harper（`vendor/harper/`，Apache-2.0，3.2.0），整个跑在浏览器后台线程里：不调 AI、稿子不出设备。

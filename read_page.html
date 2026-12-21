@@ -123,6 +123,8 @@
     text-decoration-thickness: 1.5px;
     color: var(--muted);
   }
+  .fn { font-size: 0.8em; line-height: 0; vertical-align: super; padding: 0.6em 0.5em; margin: 0 -0.38em; color: var(--gold); cursor: pointer; }
+  .fnotes { margin-top: 3em; padding-top: 1.4em; border-top: 1px solid var(--gold-line, rgba(211, 178, 92, 0.18)); font-size: 0.9em; }
   .para.commentable { cursor: text; }
   .para .add-note {
     position: absolute; left: calc(var(--side) - 30px); top: 50%; transform: translateY(-50%);
@@ -288,26 +290,53 @@ function renderChapter(name, chap, comments) {
   h.textContent = chap.title;
   wrap.appendChild(h);
 
-  chap.content.split("\n").forEach((line) => {
+  // 脚注：编号按正文出现顺序排；没人引用的、没写内容的不给读者看
+  const lines = chap.content.split("\n"), notes = new Map(), order = [];
+  lines.forEach((l) => { const d = FN_DEF_RE.exec(l); if (d && d[2].trim()) notes.set(d[1], l.trim()); });
+  lines.forEach((l) => {
+    if (FN_DEF_RE.test(l) || NOTE_RE.test(l)) return;
+    for (const m of l.matchAll(FN_REF_RE)) if (notes.has(m[1]) && !order.includes(m[1])) order.push(m[1]);
+  });
+  const withRefs = (html) => html.replace(FN_REF_RE, (_, id) =>
+    order.includes(id) ? `<span class="fn" data-to="def-${id}" id="ref-${id}">${order.indexOf(id) + 1}</span>` : "");
+  const commentable = (p, text) => {
+    p.classList.add("commentable");
+    const btn = document.createElement("span");
+    btn.className = "add-note";
+    btn.textContent = "＋";
+    btn.title = "对这段留言";
+    btn.onclick = (e) => { e.stopPropagation(); openNoteEditor(name, text, p); };
+    p.appendChild(btn);
+  };
+
+  lines.forEach((line) => {
+    if (FN_DEF_RE.test(line)) return;
     const text = line.trim();
     const note = NOTE_RE.exec(line);
     if (note) { wrap.appendChild(buildAuthorNote(note[4], noteDecode(note[5]))); return; }
     const p = document.createElement("div");
     p.className = "para " + classify(text);
     if (text === "") { p.innerHTML = "&nbsp;"; wrap.appendChild(p); return; }
-    p.innerHTML = renderInline(text);
-    if (!p.classList.contains("rule")) {
-      p.classList.add("commentable");
-      const btn = document.createElement("span");
-      btn.className = "add-note";
-      btn.textContent = "＋";
-      btn.title = "对这段留言";
-      btn.onclick = (e) => { e.stopPropagation(); openNoteEditor(name, text, p); };
-      p.appendChild(btn);
-    }
+    p.innerHTML = withRefs(renderInline(text));
+    if (!p.classList.contains("rule")) commentable(p, text);
     wrap.appendChild(p);
     (byPara[text] || []).forEach((c) => wrap.appendChild(renderNote(name, c)));
   });
+
+  if (order.length) {
+    const box = document.createElement("div");
+    box.className = "fnotes";
+    order.forEach((id, i) => {
+      const text = notes.get(id), p = document.createElement("div");
+      p.className = "para";
+      p.id = "def-" + id;
+      p.innerHTML = `<span class="fn" data-to="ref-${id}" title="回到正文">${i + 1}</span> ` + withRefs(renderInline(FN_DEF_RE.exec(text)[2]));
+      commentable(p, text);
+      box.appendChild(p);
+      (byPara[text] || []).forEach((c) => box.appendChild(renderNote(name, c)));
+    });
+    wrap.appendChild(box);
+  }
 
   if (orphans.length) {
     const sep = document.createElement("div");
@@ -387,6 +416,14 @@ const STRIKE_RE = /~~([^~\n]+)~~/g;
 /* 作者批注，与写作页 NOTE_RE / noteDecode 同一套。服务端只会发来打了 ✓ 的那些，
    这里仍然按完整格式解析——少一处口径不一致，就少一次"她的批注变成一行乱码"。 */
 const NOTE_RE = /^\s*<!--\s*批注\s*(@\S+)?\s*(✓)?\s*(?:#([\w-]+))?\s*(.*?)\s*\|\s*([\s\S]*?)\s*-->\s*$/;
+
+// 脚注，与写作页同一套：正文 [^1]，章末 [^1]: 内容
+const FN_REF_RE = /\[\^([A-Za-z0-9_-]+)\]/g;
+const FN_DEF_RE = /^\s*\[\^([A-Za-z0-9_-]+)\]:\s?(.*)$/;
+document.addEventListener("click", (e) => {
+  const tag = e.target.closest(".fn[data-to]"), to = tag && document.getElementById(tag.dataset.to);
+  if (to) to.scrollIntoView({ behavior: "smooth", block: "center" });
+});
 
 function noteDecode(t) {
   return t.replace(/\\(n|\\|>)/g, (m, c) => (c === "n" ? "\n" : c === "\\" ? "\\" : ">"));

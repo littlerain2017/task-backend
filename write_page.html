@@ -448,7 +448,23 @@
     text-decoration-color: var(--hl-cyan, #79c3c3);
     text-decoration-thickness: 2px;
   }
-  #gramPop {
+  /* 脚注记号：稿子里是 [^1]，屏幕上只显示角标。原文字号压成 0 而不是删掉——DOM 是正文的唯一真源 */
+  .fn { font-size: 0; cursor: pointer; white-space: pre; }   /* 没有 pre，记号末尾的空格会让 Chrome 打一个字就丢光标 */
+  .fn::before {
+    content: attr(data-n);
+    font-size: calc(var(--font-size) * 0.8);
+    line-height: 0;
+    position: relative;
+    top: -0.45em;
+    padding: 0.6em 0.5em; margin: 0 -0.38em;   /* 只撑大可点范围，不占版面 */
+    color: var(--gold);
+  }
+  .fn:hover::before { color: var(--gold-bright); }
+  .fn-def::before { margin-right: 0.3em; }
+  .fn.lost::before { color: var(--red); }
+  .line.fnote { font-size: 0.9em; color: var(--ink-soft); }
+  #fnPop p { margin: 0 0 6px; line-height: 1.7; white-space: pre-wrap; word-break: break-word; max-height: 40vh; overflow-y: auto; }
+  #gramPop, #fnPop {
     position: fixed;
     z-index: 45;
     display: none;
@@ -463,13 +479,13 @@
     font-size: 13.5px;
     color: var(--ink-soft);
   }
-  #gramPop.open { display: block; }
+  #gramPop.open, #fnPop.open { display: block; }
   #gramPop .gp-line { font-family: "Courier Prime", "Courier New", monospace; line-height: 1.6; word-break: break-word; }
   #gramPop s { color: var(--muted); text-decoration-color: var(--red); }
   #gramPop .gp-why { font-family: "Noto Serif SC", "Songti SC", serif; color: var(--muted); font-size: 12.5px; margin-left: 10px; }
   #gramPop .gp-actions { display: flex; gap: 8px; flex-wrap: wrap; margin: 8px 0 4px; }
   #gramPop .gp-actions .btn { color: var(--hl-cyan, #79c3c3); font-family: "Courier Prime", "Courier New", monospace; }
-  #gramPop .btn { padding: 6px 12px; font-size: 13px; }
+  #gramPop .btn, #fnPop .btn { padding: 6px 12px; font-size: 13px; }
   #gramPop .gp-ghost { border-color: transparent; color: var(--muted); padding-left: 0; }
   ::highlight(hl-red)    { color: var(--hl-red, #e6897a); }
   ::highlight(hl-amber)  { color: var(--hl-amber, #e0a860); }
@@ -1121,6 +1137,7 @@
             <button onclick="runMore(togglePrefs)">阅读舒适度 ⌘D</button>
             <hr>
             <button onclick="runMore(newDoc)">新建章节</button>
+            <button onclick="runMore(addFootnote)">插入脚注 ⌘⌥F</button>
             <button onclick="runMore(checkChapterGrammar)">检查本章英文</button>
             <button onclick="runMore(copyDoc)">复制全文</button>
             <button onclick="runMore(shareBook)">分享这本书</button>
@@ -1143,6 +1160,10 @@
   <main id="editor" contenteditable="true" spellcheck="false"></main>
 
   <!-- 英文修改建议卡。必须放在 #editor 外面：编辑器里的每个节点都会被存成正文 -->
+  <div id="fnPop" role="dialog" aria-label="脚注">
+    <p id="fnText"></p>
+    <button class="btn" id="fnEdit">去改</button>
+  </div>
   <div id="gramPop" role="dialog" aria-label="英文修改建议">
     <div class="gp-line"><s id="gpFrom"></s><span class="gp-why" id="gpWhy"></span></div>
     <div class="gp-actions" id="gpFixes"></div>
@@ -1485,6 +1506,13 @@ document.addEventListener("keydown", (e) => {
   }
 });
 
+/* ⌘⌥F：插入脚注。同样单独挂，⌥F 在 macOS 上的 e.key 是 "ƒ"，用 e.code。 */
+document.addEventListener("keydown", (e) => {
+  if (!e.altKey || !(e.metaKey || e.ctrlKey) || e.code !== "KeyF") return;
+  e.preventDefault();
+  addFootnote();
+});
+
 /* ⌥R：选中一段，一键问参考顾问。
    单独挂一个监听，不并进上面那个——它第一行就把 altKey 排除了，
    去改那个 guard 会波及所有 ⌘ 组合。
@@ -1662,30 +1690,8 @@ function jumpToLastEdit() {
   }
   const block = editor.childNodes[Math.min(pos.line, editor.childNodes.length - 1)];
   if (!block) return;
-  // 在块内按字符偏移找到落点
-  let remaining = pos.offset;
-  let target = block, targetOffset = 0;
-  const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
-  let node;
-  while ((node = walker.nextNode())) {
-    if (remaining <= node.textContent.length) {
-      target = node;
-      targetOffset = remaining;
-      break;
-    }
-    remaining -= node.textContent.length;
-  }
   editor.focus();
-  const sel = document.getSelection();
-  const range = document.createRange();
-  try {
-    range.setStart(target, targetOffset);
-  } catch (e) {
-    range.setStart(block, 0);
-  }
-  range.collapse(true);
-  sel.removeAllRanges();
-  sel.addRange(range);
+  setCaret(block, pos.offset);
   (block.scrollIntoView ? block : editor).scrollIntoView({ behavior: "smooth", block: "center" });
 }
 document.addEventListener("click", (e) => {
@@ -1747,6 +1753,7 @@ function classifyScriptLines(lines) {
     const next = i + 1 < lines.length ? lines[i + 1].trim() : "";
     let type;
     if (t === "") type = "blank";
+    else if (FN_DEF_RE.test(t)) type = "fnote";
     else if (SCENE_RE.test(t)) type = "scene";
     else if (TRANS_RE.test(t)) type = "trans";
     else if (PAREN_RE.test(t) && (prev === "char" || prev === "dial" || prev === "paren")) type = "paren";
@@ -1761,7 +1768,7 @@ function classifyScriptLines(lines) {
 }
 
 const SCRIPT_CLASS = { blank: "blank", scene: "sc-scene", trans: "sc-trans",
-                       paren: "sc-paren", dial: "sc-dial", char: "sc-char", action: "sc-action" };
+                       paren: "sc-paren", dial: "sc-dial", char: "sc-char", action: "sc-action", fnote: "fnote" };
 /* 行高由「字号 × 行距」算出，会随调节面板变化——所以实测，不能写死。
    分页线（CSS 的 --sc-lh）与页数（这里）用的是同一个值，改行距不会脱节。 */
 function scriptLinePx() {
@@ -1790,6 +1797,7 @@ function updatePageInfo() {
 
 /* ===== 逐行渲染编辑器 ===== */
 function classify(text) {
+  if (FN_DEF_RE.test(text)) return "fnote";
   if (/^---+\s*$/.test(text)) return "rule";
   if (/^#\s/.test(text)) return "h1";
   if (/^#{2,}\s/.test(text)) return "h2";
@@ -1810,7 +1818,7 @@ function setEditorContent(text) {
     const div = document.createElement("div");
     div.className = ("line " + classify(lineText)).trim();
     if (lineText === "") div.appendChild(document.createElement("br"));
-    else div.textContent = lineText;
+    else div.append(footnoteNodes(lineText));
     frag.appendChild(div);
   });
   if (!text) {
@@ -1820,6 +1828,7 @@ function setEditorContent(text) {
     frag.appendChild(div);
   }
   editor.appendChild(frag);
+  renumberFootnotes();
   noteObserver.takeRecords();     // 丢弃重建自身的记录
 }
 
@@ -2002,16 +2011,21 @@ function stripNotes(text) {
   return text.replace(/^[ \t]*<!--\s*批注\s.*?-->[ \t]*$/gm, "");
 }
 
+/** 脚注不计字数（她 12-21 定的）：定义整行去掉，正文里的记号也去掉。与 writing_logic.strip_footnotes 一致。 */
+function stripFootnotes(text) {
+  return text.replace(/^[ \t]*\[\^[A-Za-z0-9_-]+\]:.*$/gm, "").replace(FN_REF_RE, "");
+}
+
 /** 净稿字数：剥掉批注，再剥掉已划删除线的内容——那些是准备删的，不算成稿。
     与右上角「今日 +N 字」口径不同：那个记的是写作产出，划掉的字仍然算数。 */
 function netCounts(text) {
   STRIKE_RE.lastIndex = 0;
-  const t = stripNotes(text).replace(STRIKE_RE, "");
+  const t = stripFootnotes(stripNotes(text)).replace(STRIKE_RE, "");
   return { cjk: (t.match(CJK_RE) || []).length, en: (t.match(EN_RE) || []).length };
 }
 
 function counts(text) {
-  const t = stripNotes(text);   // 批注不算写作字数
+  const t = stripFootnotes(stripNotes(text));   // 批注、脚注不算写作字数
   return { cjk: (t.match(CJK_RE) || []).length, en: (t.match(EN_RE) || []).length };
 }
 
@@ -2792,6 +2806,230 @@ function groupThreads() {
   });
 }
 
+/* ===== 脚注 =====
+   给读者看的，是作品的一部分（批注是改稿用的，两回事）。存成 Markdown 通用写法：
+     正文 ……这句话[^1]
+     章末 [^1]: 脚注内容（一条一行）
+   屏幕上 [^1] 显示成角标：包一层 <span class="fn">，原文仍在里面，textContent 不变，保存、偏移、高亮都照旧。
+   稿子里的号码只是个记号，**显示的编号按正文出现顺序现排**（data-n，只改属性），所以中间插一条不用改原文。 */
+const FN_REF_RE = /\[\^([A-Za-z0-9_-]+)\]/g;
+const FN_DEF_RE = /^\s*\[\^([A-Za-z0-9_-]+)\]:\s?/;
+let footnoteBusy = false;
+
+function footnoteTag(raw, id, isDef) {
+  const el = document.createElement("span");
+  el.className = "fn " + (isDef ? "fn-def" : "fn-ref");
+  el.contentEditable = "false";         // 整体删、整体跳过，光标不会掉进记号里
+  el.dataset.id = id;
+  el.textContent = raw;
+  return el;
+}
+
+/** 一行原文 → 带脚注角标的节点。 */
+function footnoteNodes(line) {
+  const frag = document.createDocumentFragment();
+  let at = 0;
+  const def = FN_DEF_RE.exec(line);
+  if (def) { frag.append(footnoteTag(def[0], def[1], true)); at = def[0].length; }
+  for (const m of line.matchAll(FN_REF_RE)) {
+    if (m.index < at) continue;
+    if (m.index > at) frag.append(line.slice(at, m.index));
+    frag.append(footnoteTag(m[0], m[1], false));
+    at = m.index + m[0].length;
+  }
+  if (at < line.length) frag.append(line.slice(at));
+  return frag;
+}
+
+function setCaret(block, offset) {
+  const r = document.createRange();
+  r.setStart(block, 0);
+  let left = offset, n;
+  const walk = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+  while ((n = walk.nextNode())) {
+    const len = n.textContent.length, tag = n.parentNode.closest(".fn");
+    if (tag) { if (left >= len) r.setStartAfter(tag); }
+    else r.setStart(n, Math.min(left, len));
+    if (left <= len) break;
+    left -= len;
+  }
+  r.collapse(true);
+  const sel = document.getSelection();
+  sel.removeAllRanges();
+  sel.addRange(r);
+}
+
+const footnoteDefs = () => [...editor.querySelectorAll(".line > .fn-def")];
+const footnoteDef = (id) => footnoteDefs().find((d) => d.dataset.id === id);
+const footnoteRef = (id) => [...editor.querySelectorAll(".line > .fn-ref")].find((d) => d.dataset.id === id);
+const footnoteBody = (def) => def.parentNode.textContent.slice(def.textContent.length).trim();
+
+function renumberFootnotes() {
+  const order = new Map(), defs = new Set(footnoteDefs().map((d) => d.dataset.id));
+  const show = (el, n, lost) => {
+    if (el.dataset.n !== String(n)) el.dataset.n = n;
+    el.classList.toggle("lost", lost);
+  };
+  editor.querySelectorAll(".fn-ref").forEach((el) => {
+    const id = el.dataset.id;
+    if (!order.has(id)) order.set(id, order.size + 1);
+    show(el, order.get(id), !defs.has(id));
+  });
+  footnoteDefs().forEach((el) => show(el, order.get(el.dataset.id) || "正文里已删", !order.has(el.dataset.id)));
+}
+
+/** 粘贴、手打、划删除线之后，正文里会出现没包成角标的 [^1]，在这里补上。走 execCommand，撤销栈不断。 */
+function wrapRawFootnotes() {
+  if (editorComposing || !current || current.readonly) return;
+  const block = caretBlock(), caret = block ? caretOffsetIn(block) : -1;
+  let changed = false;
+  footnoteBusy = true;
+  try {
+    [...editor.childNodes].forEach((line) => {
+      if (line.nodeType !== Node.ELEMENT_NODE || isNote(line) || !line.textContent.includes("[^")) return;
+      const text = line.textContent, want = footnoteNodes(text);
+      if (want.querySelectorAll(".fn-ref").length === line.querySelectorAll(".fn-ref").length &&
+          want.querySelectorAll(".fn-def").length === line.querySelectorAll(".fn-def").length) return;
+      const box = document.createElement("div");
+      box.append(want);
+      const r = document.createRange();
+      r.selectNodeContents(line);
+      const sel = document.getSelection();
+      sel.removeAllRanges();
+      sel.addRange(r);
+      document.execCommand("insertHTML", false, box.innerHTML);
+      changed = true;
+    });
+  } finally { footnoteBusy = false; }
+  if (!changed) return;
+  if (block && editor.contains(block)) setCaret(block, caret);
+  renumberFootnotes();
+  renderHighlights();
+}
+
+/** 正文里的角标没了、内容又是空的脚注行，直接收掉（插入后立刻 ⌘Z 就是这种）。写过字的一律留着。 */
+function dropEmptyFootnotes() {
+  footnoteDefs().forEach((def) => {
+    if (footnoteBody(def) || footnoteRef(def.dataset.id)) return;
+    const mark = `[^${def.dataset.id}]`;          // 刚粘贴进来、还没包成角标的也算在用
+    if ([...editor.childNodes].some((n) => n !== def.parentNode && !isNote(n) && n.textContent.includes(mark))) return;
+    const line = def.parentNode, hadCaret = caretBlock() === line, prev = line.previousElementSibling;
+    if (editor.childNodes.length > 1) line.remove();
+    if (hadCaret && prev && !isNote(prev)) setCaret(prev, prev.textContent.length);
+  });
+}
+
+function addFootnote() {
+  if (!current) return;
+  if (current.readonly) { setSync("只读文件不能加脚注", "err"); return; }
+  const block = caretBlock();
+  if (!block || isNote(block)) { setSync("先把光标放到要加脚注的词后面", ""); return; }
+  if (block.querySelector(":scope > .fn-def")) { setSync("这里已经是脚注了", ""); return; }
+  const ids = [...getEditorContent().matchAll(FN_REF_RE)].map((m) => Number(m[1]) || 0);
+  const id = String(Math.max(0, ...ids) + 1);
+
+  editor.focus();
+  document.getSelection().collapseToEnd();     // 选中了词：加在词后面
+  footnoteBusy = true;
+  document.execCommand("insertHTML", false, footnoteTag(`[^${id}]`, id, false).outerHTML);
+  footnoteBusy = false;
+  const ref = footnoteRef(id);
+  if (!ref) { setSync("脚注没插进去，换个位置再试", "err"); return; }
+
+  // 章末的顺序跟正文走：排在前一个角标的那条后面
+  const line = document.createElement("div");
+  line.className = "line fnote";
+  line.append(footnoteTag(`[^${id}]: `, id, true));
+  const refs = [...editor.querySelectorAll(".fn-ref")];
+  const prev = refs.slice(0, refs.indexOf(ref)).reverse().map((r) => footnoteDef(r.dataset.id)).find(Boolean);
+  const first = footnoteDefs()[0];
+  if (prev) {
+    let after = prev.parentNode;
+    while (after.nextSibling && isNote(after.nextSibling)) after = after.nextSibling;   // 批注跟着它上面那段走，别插到中间
+    after.after(line);
+  } else if (first) first.parentNode.before(line);
+  else {
+    if (editor.lastChild && editor.lastChild.textContent.trim()) {
+      const gap = document.createElement("div");
+      gap.className = "line blank";
+      gap.append(document.createElement("br"));
+      editor.append(gap);
+    }
+    editor.append(line);
+  }
+  editor.dispatchEvent(new InputEvent("input", { inputType: "insertFootnote", bubbles: true }));   // 走平时那条保存流水线
+  goToFootnote(id);
+  setSync("写脚注，按回车回到正文", "busy");
+}
+
+function goToFootnote(id) {
+  const def = footnoteDef(id);
+  if (!def) return;
+  hideFnPop();
+  const line = def.parentNode;
+  editor.focus({ preventScroll: true });
+  setCaret(line, line.textContent.length);
+  line.scrollIntoView({ behavior: "smooth", block: "center" });
+}
+
+function backToText(id) {
+  const ref = footnoteRef(id);
+  if (!ref) { setSync("正文里已经没有这个脚注的角标了", ""); return; }
+  editor.focus({ preventScroll: true });
+  const r = document.createRange();
+  r.setStartAfter(ref);
+  r.collapse(true);
+  const sel = document.getSelection();
+  sel.removeAllRanges();
+  sel.addRange(r);
+  ref.parentNode.scrollIntoView({ behavior: "smooth", block: "center" });
+}
+
+function hideFnPop() { $("fnPop").classList.remove("open"); }
+
+function showFnPop(ref) {
+  const def = footnoteDef(ref.dataset.id), pop = $("fnPop");
+  $("fnText").textContent = def ? footnoteBody(def) || "（还没写内容）" : "章末找不到这条脚注的内容";
+  $("fnEdit").hidden = !def || (current && current.readonly);
+  $("fnEdit").onclick = () => goToFootnote(ref.dataset.id);
+  pop.classList.add("open");
+  const rect = ref.getBoundingClientRect(), h = pop.offsetHeight;
+  pop.style.left = Math.max(12, Math.min(rect.left, window.innerWidth - pop.offsetWidth - 12)) + "px";
+  pop.style.top = (rect.bottom + 8 + h < window.innerHeight ? rect.bottom + 8 : Math.max(12, rect.top - h - 8)) + "px";
+}
+
+document.addEventListener("click", (e) => {
+  const tag = e.target.closest && e.target.closest("#editor .fn");
+  if (tag && tag.classList.contains("fn-ref")) showFnPop(tag);
+  else if (!e.target.closest("#fnPop")) hideFnPop();
+  if (tag && tag.classList.contains("fn-def")) backToText(tag.dataset.id);
+});
+window.addEventListener("scroll", hideFnPop, { passive: true });
+
+editor.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") hideFnPop();
+  if (e.isComposing || e.keyCode === 229 || (e.key !== "Enter" && e.key !== "Backspace")) return;
+  const sel = document.getSelection(), block = caretBlock();
+  const def = block && !isNote(block) && block.querySelector(":scope > .fn-def");
+  if (!def || !sel.isCollapsed) return;
+  if (e.key === "Enter") {                                       // 一条脚注一行；写完回车回正文
+    if (e.shiftKey || !footnoteRef(def.dataset.id)) return;
+    e.preventDefault();
+    backToText(def.dataset.id);
+  } else if (caretOffsetIn(block) <= def.textContent.length) {   // 退格到头：有内容就停住，空的就连角标一起取消
+    e.preventDefault();
+    if (footnoteBody(def)) return;
+    const ref = footnoteRef(def.dataset.id);
+    if (!ref) { dropEmptyFootnotes(); return; }
+    backToText(def.dataset.id);
+    const r = document.createRange();
+    r.selectNode(ref);
+    sel.removeAllRanges();
+    sel.addRange(r);
+    document.execCommand("delete");
+  }
+});
+
 /* ===== 朋友的留言（编辑器内联展示，冷蓝色，作者可删） ===== */
 async function loadComments(name) {
   // 正向选择 .friend-note：这个类名本身就不可能命中作者批注。
@@ -3166,12 +3404,7 @@ function autoCapitals() {
     // 长度没变，其余建议的位置照旧，不用重查
     grammarCache.set(g.block.textContent, issues.filter((i) => i !== g.issue));
   });
-  if (block) {
-    const r = rangeInBlock(block, caret, caret) || document.createRange();
-    if (!block.textContent) r.setStart(block, 0);
-    sel.removeAllRanges();
-    sel.addRange(r);
-  }
+  if (block) setCaret(block, caret);
   if (active !== editor) editor.blur();
   window.scrollTo(0, top);
   lastKeyTs = lastKey;
@@ -3276,7 +3509,8 @@ function rangeInBlock(block, start, end) {
   let pos = 0, started = false, n;
   while ((n = walk.nextNode())) {
     const len = n.textContent.length;
-    if (!started && start <= pos + len) { r.setStart(n, start - pos); started = true; }
+    // 起点落在脚注记号末尾时，算到后面那段文字头上——记号不可编辑，选进去就替换不了
+    if (!started && (start < pos + len || (start === pos + len && !n.parentNode.closest(".fn")))) { r.setStart(n, start - pos); started = true; }
     if (started && end <= pos + len) { r.setEnd(n, end - pos); return r; }
     pos += len;
   }
@@ -3500,6 +3734,10 @@ editor.addEventListener("input", (e) => {
   // 留到保存时再算的话，渲染 bug 摘掉的批注也会被当成她删的，护栏就哑了。
   drainNoteRemovals();
   dirty = true;
+  if (footnoteBusy) return;             // 脚注记号转换途中的中间步，外层那次会统一收尾
+  if (!e.isComposing && !/^history/.test(e.inputType || "")) setTimeout(wrapRawFootnotes, 0);   // 晚一拍：execCommand 不许嵌套
+  dropEmptyFootnotes();
+  renumberFootnotes();
   trackTyping();
   rememberEditPos();
   reclassify();

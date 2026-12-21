@@ -154,7 +154,8 @@ export async function createChecker(harper, binary) {
   const linter = new Linter({ binary, dialect: harper.Dialect.American });
   await linter.setup();
   await linter.setLintConfig(lintConfig(await linter.getDefaultLintConfig()));
-  return async function check(text) {
+  return async function check(raw) {
+    const text = raw.replace(/\[\^[A-Za-z0-9_-]+\]:?/g, (m) => " ".repeat(m.length));   // 脚注记号不是英文，换成等长空格，位置不变
     const out = [];
     for (const run of englishRuns(text)) {
       for (const lint of await linter.lint(run.text, { language: "plaintext" })) {

@@ -5,6 +5,11 @@ from writing_logic import (aggregate_file_docs, build_daily, cjk_to_int, count_t
                            doc_sort_key, keep_shared_notes)
 
 
+class TestFootnotesNotCounted(unittest.TestCase):
+    def test_refs_and_definitions_are_ignored(self):
+        self.assertEqual(count_text("她走了[^1] hello[^note]。\n\n[^1]: 脚注内容 with words\n[^note]: 另一条"), (3, 1))
+
+
 class TestKeepSharedNotes(unittest.TestCase):
     """分享页只发作者本人打了 ✓ 的批注：待办和 AI 批注留在服务端。"""
 
