@@ -143,15 +143,19 @@ watcher 是单文件分发的（`/writing/watcher.py`），不能 import，所�
 批注格式：`<!-- 批注 2026-09-10 14:32 | 内容 -->`，换行存成 `\n`，`-->` 转义成 `--\>`。
 剥离规则在两处，**改一处必须改另一处**：前端 `stripNotes()`、后端 `writing_logic.strip_notes()`。
 
-## 英文自动纠错（2026-12-20）
+## 英文检查（2026-12-21 起全本地）
 
-停笔 2.5 秒后把刚改的段落送 `POST /writing/grammar`（Kimi `MOONSHOT_REF_MODEL`，关思考）。
+用开源的 Harper（`vendor/harper/`，Apache-2.0，3.2.0），整个跑在浏览器后台线程里：不调 AI、稿子不出设备。
+12-20 做过一版走 Kimi 的，她选了本地库，已删。
 - **只画不改**：建议画在 `gram` 高亮层（和删除线同一套 Highlight API，零 DOM 改动）；
-  她点「改成这个」才用 `execCommand("insertText")` 替换，⌘Z 可撤回。
+  她点了某个改法才用 `execCommand` 替换，⌘Z 可撤回。
 - 建议卡 `#gramPop` **必须在 `#editor` 外面**——编辑器里的节点都会被存成正文。
-- 服务端 `grammar_logic.parse_grammar_issues` 兜底：含中文的建议、在原文里找不到或出现不止一次的，一律丢弃。
-- 打开文档不自动检查（省钱）；整章检查在「⋯ → 检查本章英文」；开关在阅读舒适度里（`prefs.grammar`）。
-- 测试：`python3 -m unittest test_grammar_logic`、`node test_grammar_ui.js`（需 Playwright，同 test_revision_batches）。
+- **噪音过滤全在 `english_check.mjs`**：只把英文片段送检（中文不碰），关掉大小写、标点、脏话、口语类规则，
+  人名、编号、英美拼写差异不报。误报多就在那里加规则名或词。
+- 引擎首次用到才下载（gzip 后 8 MB），路径带版本号、永久缓存。升级时换 `vendor/harper/` 里的文件，
+  并同步改 `main.py` 的 `HARPER_VERSION` / `HARPER_FILES` 和页面的 `HARPER_BASE`。
+- 打开文档不自动查；整章在「⋯ → 检查本章英文」；开关在阅读舒适度（`prefs.grammar`）。
+- 测试：`node test_english_check.mjs`、`node test_grammar_ui.js`（后者需 Playwright，跑真引擎）。
 
 ## 部署与验证
 
