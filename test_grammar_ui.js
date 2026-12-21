@@ -9,12 +9,15 @@ const NAME = '测试书/第01章.md';
 const MIXED = '人类的大脑的rewdaarding system彻底关闭,she adjust the 机器, omg Selina.';
 const STRUCK = '~~a speling here~~ 删掉的';
 const LOWER = 'then she said hi. he left and i stayed.';
-const DOC = ['## 标题', MIXED, '纯中文段落。', STRUCK, LOWER].join('\n');
+const WRAPPED = "that's what people say\nto someone they like a lot.";
+const RAW = ['## 标题', MIXED, '纯中文段落。', STRUCK, LOWER, '', WRAPPED].join('\n');
+// 打开后大小写自动改好；折行接着写的 to 不改
+const DOC = RAW.replace(LOWER, 'Then she said hi. He left and I stayed.').replace("that's what", "That's what");
 const FIXED = DOC.replace('rewdaarding', 'rewarding');
 
 async function main() {
   const html = fs.readFileSync(__dirname + '/write_page.html', 'utf8');
-  const docs = { [NAME]: DOC };
+  const docs = { [NAME]: RAW };
   const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROMIUM_EXECUTABLE_PATH });
   try {
     const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
@@ -67,13 +70,16 @@ async function main() {
     await page.reload();   // 浏览器会记住失败的模块地址，刷新后重试
     await page.waitForFunction(() => current !== null);
 
-    // 什么都不点，波浪线自己出来
+    // 什么都不点：大小写自动改好并保存，其余画线；光标不动
     posts.length = 0;
-    await page.waitForFunction(() => (CSS.highlights.get('gram') || { size: 0 }).size === 5, null, { timeout: 20000 });
-    assert.deepEqual(await marks(), ['rewdaarding', 'adjust', 'then', 'he', 'i'], '人名、omg、删除线里的错都不画；句首小写要画');
-    assert.deepEqual(posts.filter(p => !/docs\/list|docs\/changes|comments/.test(p)), [], '检查过程不向服务器发稿子');
-    assert.equal(await content(), DOC, '画线不改正文');
-    assert.equal(writes.length, 0);
+    const caretAt = () => page.evaluate(() => [[...editor.childNodes].indexOf(caretBlock()), caretOffsetIn(caretBlock()), scrollY]);
+    const before = await caretAt();
+    await page.waitForFunction(want => getEditorContent() === want, DOC, { timeout: 20000 });
+    assert.deepEqual(await caretAt(), before, '光标和滚动位置不动');
+    assert.deepEqual(await marks(), ['rewdaarding', 'adjust', 'to'], '人名、omg、删除线里的错都不画；折行开头只画线');
+    await page.waitForFunction(() => !dirty, null, { timeout: 10000 });
+    assert.equal(writes.at(-1).content, DOC, '改完照常保存');
+    assert.deepEqual(posts.filter(p => !/docs\/(list|changes|put)|comments/.test(p)), [], '检查过程不向别处发稿子');
 
     const clickWord = async (word) => {
       const box = await page.evaluate((w) => {
@@ -98,18 +104,40 @@ async function main() {
     assert.equal(await content(), DOC, '撤销后恢复原文');
 
     // 「这个词不再提示」：同一个词以后都不画
-    await page.waitForFunction(() => (CSS.highlights.get('gram') || { size: 0 }).size === 5);
+    await page.waitForFunction(() => (CSS.highlights.get('gram') || { size: 0 }).size === 3);
     await clickWord('rewdaarding');
     await page.locator('#gpIgnore').click();
-    assert.deepEqual(await marks(), ['adjust', 'then', 'he', 'i']);
+    assert.deepEqual(await marks(), ['adjust', 'to']);
 
-    // 大小写全改：只动那三个字母，拼写和语法建议原样留着
-    await clickWord('then');
-    if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
-    await page.locator('#gpCaps').click();
-    assert.equal(await content(), DOC.replace(LOWER, 'Then she said hi. He left and I stayed.'));
-    for (let i = 0; i < 3; i++) await page.keyboard.press('ControlOrMeta+z');
-    assert.equal(await content(), DOC, '逐处撤回');
+    const caretToEnd = (start) => page.evaluate((w) => {
+      const block = [...editor.childNodes].find(n => n.textContent.startsWith(w));
+      const r = document.createRange(); r.selectNodeContents(block); r.collapse(false);
+      editor.focus(); const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+    }, start);
+    const has = (t) => page.waitForFunction(w => getEditorContent().includes(w), t, { timeout: 8000 });
+
+    // 边写边改：停笔后改大小写，光标还在句尾；光标贴着的词不动
+    await caretToEnd('Then she');
+    await page.keyboard.type(' maybe we go. and i');
+    await has('Maybe we go. And i');
+    assert.ok((await content()).includes('And i\n'), '还没打完的词不改');
+    await page.keyboard.type(' wait');
+    await has('And I wait\n');
+
+    // ⌘Z 退回去的那处不再自动改
+    await page.keyboard.press('ControlOrMeta+z');
+    await has('And i wait\n');
+    await caretToEnd('Then she');
+    await page.keyboard.type(' ok. he slept');
+    await has('And i wait ok. He slept');
+
+    // 输入法正在选字时不动手
+    await page.evaluate(() => editor.dispatchEvent(new CompositionEvent('compositionstart')));
+    await page.keyboard.type(' well. she ran');
+    await page.waitForTimeout(3500);
+    assert.ok((await content()).includes('well. she ran'), '输入法选字期间不改');
+    await page.evaluate(() => editor.dispatchEvent(new CompositionEvent('compositionend')));
+    await has('Well. She ran'.slice(6));
 
     // 停笔自动检查刚写的那一段
     await page.evaluate(() => {
@@ -128,7 +156,7 @@ async function main() {
       console.log(out.join('\n'));
     }
     assert.deepEqual(errors, []);
-    console.log('PASS: 打开自动检查、加载失败提示、真引擎检查、不外发稿子、单处修改、大小写全改、撤销、忽略、停笔自动检查、开关');
+    console.log('PASS: 打开自动检查、加载失败提示、真引擎检查、不外发稿子、单处修改、大小写自动改（光标、折行、撤回、输入法）、忽略、停笔自动检查、开关');
   } finally {
     await browser.close();
   }

@@ -446,7 +446,7 @@
   ::highlight(gram) {
     text-decoration: underline wavy;
     text-decoration-color: var(--hl-cyan, #79c3c3);
-    text-decoration-thickness: 1px;
+    text-decoration-thickness: 2px;
   }
   #gramPop {
     position: fixed;
@@ -2912,7 +2912,7 @@ function mdSyntaxRanges(text) {
 /* ===== 英文检查 =====
    打开文档时查整章，停笔后查刚改过的段落。用的是 Harper（开源语法库），整个跑在浏览器后台线程里：
    不联网、不花钱、稿子不出设备。建议只画蓝色波浪线（gram 高亮层，零 DOM 改动），
-   **她点了某个改法才动正文**，而且走 execCommand，⌘Z 能撤回。
+   拼写和语法**她点了某个改法才动正文**；大小写自动改（autoCapitals，她 12-21 定的）。都走 execCommand，⌘Z 能撤回。
    噪音过滤在 english_check.mjs。结果按段落原文缓存，段落一改，旧结果自然对不上、不再画。 */
 const GRAMMAR_IDLE_MS = 1500;
 const GRAMMAR_CACHE_MAX = 2000;
@@ -2979,6 +2979,7 @@ async function runGrammar() {
     grammarRunning = false;
   }
   renderHighlights();
+  autoCapitals();
   return failed;
 }
 
@@ -3107,6 +3108,79 @@ function applyAllCapitals() {
   const done = capitalTargets().filter((g) => replaceInBlock(g.block, g.a, g.b, g.issue.suggestions[0])).length;
   window.scrollTo(0, top);
   setSync(`已改 ${done} 处大小写（⌘Z 一次撤一处）`, "ok");
+}
+
+/* --- 大小写自动改 ---
+   只在不打扰她的时候动手：输入法正在选字、选着一段文字、光标在批注或别的输入框里、页面在后台，都先等着。
+   改完光标、滚动位置、「上次落笔处」、写作计时都还原。她 ⌘Z 退回去的那处，记进忽略，不再改。 */
+let editorComposing = false;
+let autoCapTimer = null;
+const autoCapDone = new Set();      // 自动改过的位置，用来认出「她撤回了」
+const autoCapUndone = new Set();    // 刚发生过撤销的段落
+editor.addEventListener("compositionstart", () => { editorComposing = true; });
+editor.addEventListener("compositionend", () => { editorComposing = false; });
+
+// 只看前文：她撤回之后多半接着往后写，后文会变
+const autoCapKey = (g) => g.block.textContent.slice(Math.max(0, g.a - 30), g.b).toLowerCase();
+
+/** 上一行没收尾（以字母或逗号结束），这一行的开头可能是折行接着写的，不敢自动改，只画线。 */
+function maybeWrappedLine(g) {
+  if (g.issue.original === "i" || /[A-Za-z0-9\u4e00-\u9fff]/.test(g.block.textContent.slice(0, g.a))) return false;
+  const prev = g.block.previousElementSibling;
+  return !!prev && !isNote(prev) && /[A-Za-z0-9,，、;:—\-'"’”)]\s*$/.test(prev.textContent);
+}
+
+function autoCapitals() {
+  clearTimeout(autoCapTimer);
+  if (prefs.grammar === false || !current || current.readonly) return;
+  const sel = document.getSelection();
+  const block = caretBlock();
+  const caret = block && sel.isCollapsed ? caretOffsetIn(block) : -1;
+  const targets = capitalTargets().filter((g) => {
+    if (autoCapUndone.has(g.block) && autoCapDone.has(autoCapKey(g))) { grammarIgnored.add(g.issue.key); return false; }
+    const text = g.block.textContent;
+    return !(g.block === block && caret >= g.a && caret <= g.b)            // 这个词可能还没打完
+      && !g.block.classList.contains("marked")                             // 书签按段落原文认位置，改了会丢
+      && (text.slice(0, g.a).match(/`/g) || []).length % 2 === 0           // 反引号里是代码
+      && !maybeWrappedLine(g);
+  });
+  autoCapUndone.clear();
+  if (!targets.length) { renderHighlights(); return; }
+
+  const active = document.activeElement;
+  const elsewhere = active && active !== document.body && active !== editor;
+  if (editorComposing || document.hidden || elsewhere || (block && !sel.isCollapsed)) {
+    autoCapTimer = setTimeout(autoCapitals, GRAMMAR_IDLE_MS);
+    return;
+  }
+
+  const top = window.scrollY, lastKey = lastKeyTs, lastPos = lastEditPos[current.name];
+  editor.focus({ preventScroll: true });
+  let done = 0;
+  targets.forEach((g) => {
+    const issues = grammarCache.get(g.block.textContent) || [];
+    const key = autoCapKey(g);
+    if (!replaceInBlock(g.block, g.a, g.b, g.issue.suggestions[0])) return;
+    done++;
+    autoCapDone.add(key);
+    // 长度没变，其余建议的位置照旧，不用重查
+    grammarCache.set(g.block.textContent, issues.filter((i) => i !== g.issue));
+  });
+  if (block) {
+    const r = rangeInBlock(block, caret, caret) || document.createRange();
+    if (!block.textContent) r.setStart(block, 0);
+    sel.removeAllRanges();
+    sel.addRange(r);
+  }
+  if (active !== editor) editor.blur();
+  window.scrollTo(0, top);
+  lastKeyTs = lastKey;
+  if (lastPos) {
+    lastEditPos[current.name] = lastPos;
+    localStorage.setItem("writing_lastedit", JSON.stringify(lastEditPos));
+  }
+  renderHighlights();
+  setSync(`已自动改 ${done} 处大小写（⌘Z 可撤回）`, "ok");
 }
 
 function ignoreGrammar() {
@@ -3433,6 +3507,7 @@ editor.addEventListener("input", (e) => {
   renderHighlights();   // 零 DOM 改动，每次输入都能安全重画
   renderCounts();
   hideGramPop();
+  if (e.inputType === "historyUndo") autoCapUndone.add(caretBlock());
   queueGrammar(caretBlock());
   setSync("编辑中…", "busy");
   clearTimeout(saveTimer);

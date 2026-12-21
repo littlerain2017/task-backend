@@ -147,7 +147,7 @@ watcher 是单文件分发的（`/writing/watcher.py`），不能 import，所�
 
 用开源的 Harper（`vendor/harper/`，Apache-2.0，3.2.0），整个跑在浏览器后台线程里：不调 AI、稿子不出设备。
 12-20 做过一版走 Kimi 的，她选了本地库，已删。
-- **只画不改**：建议画在 `gram` 高亮层（和删除线同一套 Highlight API，零 DOM 改动）；
+- **拼写和语法只画不改**：建议画在 `gram` 高亮层（和删除线同一套 Highlight API，零 DOM 改动）；
   她点了某个改法才用 `execCommand` 替换，⌘Z 可撤回。
 - 建议卡 `#gramPop` **必须在 `#editor` 外面**——编辑器里的节点都会被存成正文。
 - **噪音过滤全在 `english_check.mjs`**：只把英文片段送检（中文不碰），关掉标点、脏话、口语类规则，
@@ -156,7 +156,10 @@ watcher 是单文件分发的（`/writing/watcher.py`），不能 import，所�
   引擎不会的固定错法（`could not reflects`、`people needs`）由 `verbIssues` 补，动词是白名单，要加就加进 `VERBS`。
 - 引擎首次用到才下载（gzip 后 8 MB），路径带版本号、永久缓存。升级时换 `vendor/harper/` 里的文件，
   并同步改 `main.py` 的 `HARPER_VERSION` / `HARPER_FILES` 和页面的 `HARPER_BASE`。
-- 只有大小写给「全改」（改法唯一）；拼写第一条建议不一定对，不要加回全改。
+- **大小写自动改**（`autoCapitals`，她 12-21 说「以后大小写的问题直接改」），打开文档和停笔后都会；拼写、语法仍要她点，
+  拼写第一条建议不一定对，不要做成自动。以下情况不自动改：输入法选字中、有选区、光标在批注里、页面在后台（先等着）；
+  光标贴着的词、有书签的段落、反引号里、疑似折行的行首（上一行没收尾，只画线）；她 ⌘Z 退回去的那处（记进忽略）。
+  改完必须还原光标、滚动、`lastEditPos`、`lastKeyTs`。
 - 打开文档 1.5 秒后自动查整章（她 12-21 反馈「打开的这个没有改」后改的）；「⋯ → 检查本章英文」是手动重查；开关在阅读舒适度（`prefs.grammar`）。
 - 测试：`node test_english_check.mjs`、`node test_grammar_ui.js`（后者需 Playwright，跑真引擎）。
 

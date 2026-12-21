@@ -26,7 +26,7 @@ const KNOWN_WORDS = new Set(("ok ai omg ofc lol wtf wanna gonna gotta kinda yea 
 const FIXED_SUGGESTIONS = { im: "I'm", ive: "I've" };
 /** 放在句首时整个大写，而不是只大写首字母（ai → AI，不是 Ai）。 */
 const ACRONYMS = new Set(["ai", "omg", "lol", "wtf", "ptsd", "ocd"]);
-const OWN_CASE = new Set(["ipad", "iphone"]);
+const OWN_CASE = new Set(["ipad", "iphone", "id"]);   // id like to：多半是 I'd，改成 Id 更错
 
 const REASONS = {
   Spelling: "拼写", Typo: "拼写", Agreement: "主谓或单复数不一致", Grammar: "语法", Repetition: "重复",
