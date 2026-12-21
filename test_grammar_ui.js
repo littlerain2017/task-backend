@@ -56,18 +56,20 @@ async function main() {
     const content = () => page.evaluate(() => getEditorContent());
     const marks = () => page.evaluate(() => [...(CSS.highlights.get('gram') || [])].map(r => r.toString()));
 
-    await page.waitForTimeout(2000);
-    assert.equal(engine.length, 0, '没用到时不下载引擎');
-
-    // 引擎下载失败：说清楚，不影响写作，下次能重试
+    // 打开文档会自动查；引擎下载失败时不出声，手动检查才说清楚
+    await page.waitForFunction(() => grammarPending.size > 0);
+    await page.waitForFunction(() => grammarPending.size === 0 && !grammarRunning, null, { timeout: 8000 });
+    assert.ok(engine.length > 0, '打开文档就去加载引擎');
+    assert.doesNotMatch(await page.locator('#syncText').innerText(), /没查成/);
     await page.evaluate(() => checkChapterGrammar());
     assert.match(await page.locator('#syncText').innerText(), /没查成/);
     engineDown = false;
     await page.reload();   // 浏览器会记住失败的模块地址，刷新后重试
     await page.waitForFunction(() => current !== null);
 
+    // 什么都不点，波浪线自己出来
     posts.length = 0;
-    await page.evaluate(() => checkChapterGrammar());
+    await page.waitForFunction(() => (CSS.highlights.get('gram') || { size: 0 }).size === 5, null, { timeout: 20000 });
     assert.deepEqual(await marks(), ['rewdaarding', 'adjust', 'then', 'he', 'i'], '人名、omg、删除线里的错都不画；句首小写要画');
     assert.deepEqual(posts.filter(p => !/docs\/list|docs\/changes|comments/.test(p)), [], '检查过程不向服务器发稿子');
     assert.equal(await content(), DOC, '画线不改正文');
@@ -120,8 +122,13 @@ async function main() {
 
     await page.locator('#grammarToggle').evaluate(el => el.click());
     assert.deepEqual(await marks(), [], '关掉开关，波浪线全部消失');
+    // 她 12-21 那段：打印真引擎的结果，供人工看
+    if (process.env.SAMPLE) {
+      const out = await page.evaluate(async (t) => (await (await loadEnglishChecker())(t)).map(i => `${i.original} → ${i.suggestions.join(' / ')}`), process.env.SAMPLE);
+      console.log(out.join('\n'));
+    }
     assert.deepEqual(errors, []);
-    console.log('PASS: 按需加载、加载失败提示、真引擎检查、不外发稿子、单处修改、大小写全改、撤销、忽略、停笔自动检查、开关');
+    console.log('PASS: 打开自动检查、加载失败提示、真引擎检查、不外发稿子、单处修改、大小写全改、撤销、忽略、停笔自动检查、开关');
   } finally {
     await browser.close();
   }

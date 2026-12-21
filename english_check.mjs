@@ -20,7 +20,7 @@ const OFF_KINDS = new Set(["Capitalization", "Formatting", "Punctuation", "Reada
 
 /** 她稿子里常用、但词典没有的小写词。其余的点一次「忽略」就记住。 */
 const KNOWN_WORDS = new Set(("ok ai omg ofc lol wtf wanna gonna gotta kinda yea yeah eww ugh haha vlog vlogs vlogger vloggers " +
-  "livestream app apps emo ptsd ocd ipad iphone youtube tiktok maya lora biolab br md").split(" "));
+  "livestream app apps emo ptsd ocd ipad iphone youtube tiktok maya lora biolab br md markdown").split(" "));
 
 /** 引擎给不对建议、但她常打的缩写。 */
 const FIXED_SUGGESTIONS = { im: "I'm", ive: "I've" };
@@ -102,13 +102,41 @@ export function mergeCapitals(issues, capitals) {
   return [...merged, ...capitals.filter((c) => !issues.some((i) => hit(c, i)))].sort((a, b) => a.start - b.start);
 }
 
+const VERBS = ("need want make get know think feel look see say tell take give come become work live love like hate mean seem keep " +
+  "let help show reflect happen understand believe remember forget start stop try use find leave call ask turn play run write read " +
+  "talk speak eat sleep buy pay sell wear sit stand walk hear learn change create watch go do have").split(" ");
+const thirdPerson = (v) => v === "have" ? "has" : /(?:ch|sh|s|x|o)$/.test(v) ? v + "es" : /[^aeiou]y$/.test(v) ? v.slice(0, -1) + "ies" : v + "s";
+const BASE_OF = Object.fromEntries(VERBS.map((v) => [thirdPerson(v), v]));
+const VERB_S = Object.keys(BASE_OF).join("|");
+const AFTER_MODAL_RE = new RegExp(`\\b(?:can|could|will|would|should|might|must|cannot|(?:ca|could|wo|would|should|must)n['’]t)(?: not| never| also| just| really)? (${VERB_S})\\b`, "gi");
+const AFTER_PLURAL_RE = new RegExp(`\\b(?:people|they|we) (?:also |just |really |always |never )?(${VERB_S})\\b`, "gi");
+const SINGULAR_HEAD_RE = /\b(?:one|each|none|neither|either|any|who|that|which|\w+ing) (?:\w+ ){0,3}$/i;   // one of these people needs：对的
+
+/** 引擎不查、但错法固定的两种：情态动词后带 s（could not reflects）、people / they / we 后带 s（people needs）。 */
+export function verbIssues(text) {
+  const out = [];
+  const add = (m) => {
+    const original = m[1], start = m.index + m[0].length - original.length, fixed = BASE_OF[original.toLowerCase()];
+    out.push({ start, end: start + original.length, original, suggestions: [fixed], reason: "动词形式", key: `${m[0].toLowerCase()}→${fixed}` });
+  };
+  for (const m of text.matchAll(AFTER_MODAL_RE)) add(m);
+  for (const m of text.matchAll(AFTER_PLURAL_RE)) if (!SINGULAR_HEAD_RE.test(text.slice(0, m.index))) add(m);
+  return out;
+}
+
 /** 一条原始结果 { start, end, kind, suggestions } → 给页面用的建议；不该提示就返回 null。 */
 export function toIssue(text, lint) {
   const { start, end, kind, suggestions } = lint;
   const original = text.slice(start, end);
   const fixed = FIXED_SUGGESTIONS[original.toLowerCase()];
   const picks = fixed ? [fixed] : [...new Set(suggestions)].filter((s) => s !== original).slice(0, MAX_SUGGESTIONS);
-  if (OFF_KINDS.has(kind) || !original.trim() || !picks.length || picks.some((s) => s.includes("*"))) return null;
+  // 只差大小写的专名（beijing → Beijing、tv → TV）：改法唯一，归到大小写
+  const proper = suggestions.find((s) => s !== original && s.toLowerCase() === original.toLowerCase());
+  if (kind === "Spelling" && proper && /^[a-z]/.test(original) && !/[.@\/~_-]$/.test(text.slice(0, start)) && !looksDeliberate(original, text.slice(0, start), text.slice(end))) {
+    return { start, end, original, suggestions: [proper], reason: "大小写", capital: true, key: original };
+  }
+  const isIts = /^its$/i.test(original);                                // its a crack → it's：引擎归在标点类，但这是真错
+  if ((OFF_KINDS.has(kind) && !isIts) || !original.trim() || !picks.length || picks.some((s) => s.includes("*"))) return null;
   if (kind === "Spelling" || kind === "Typo") {
     if (looksDeliberate(original, text.slice(0, start), text.slice(end))) return null;
     if (picks.some((s) => regional(s) === regional(original))) return null;
@@ -140,6 +168,7 @@ export async function createChecker(harper, binary) {
         if (issue) out.push(issue);
       }
     }
-    return mergeCapitals(out, capitalIssues(text));
+    const verbs = verbIssues(text).filter((v) => !out.some((i) => v.start < i.end && i.start < v.end));
+    return mergeCapitals([...out, ...verbs], capitalIssues(text));
   };
 }

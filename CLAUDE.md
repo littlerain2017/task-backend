@@ -153,10 +153,11 @@ watcher 是单文件分发的（`/writing/watcher.py`），不能 import，所�
 - **噪音过滤全在 `english_check.mjs`**：只把英文片段送检（中文不碰），关掉标点、脏话、口语类规则，
   大写开头的人名、编号、英美拼写差异不报。**句首小写和单独的 i 要报**（她 12-21 定的），由 `capitalIssues` 自己判断——
   引擎不认识中英混写的句子边界；中文句子里夹的英文不算句首。误报多就在那里加规则名或词。
+  引擎不会的固定错法（`could not reflects`、`people needs`）由 `verbIssues` 补，动词是白名单，要加就加进 `VERBS`。
 - 引擎首次用到才下载（gzip 后 8 MB），路径带版本号、永久缓存。升级时换 `vendor/harper/` 里的文件，
   并同步改 `main.py` 的 `HARPER_VERSION` / `HARPER_FILES` 和页面的 `HARPER_BASE`。
 - 只有大小写给「全改」（改法唯一）；拼写第一条建议不一定对，不要加回全改。
-- 打开文档不自动查；整章在「⋯ → 检查本章英文」；开关在阅读舒适度（`prefs.grammar`）。
+- 打开文档 1.5 秒后自动查整章（她 12-21 反馈「打开的这个没有改」后改的）；「⋯ → 检查本章英文」是手动重查；开关在阅读舒适度（`prefs.grammar`）。
 - 测试：`node test_english_check.mjs`、`node test_grammar_ui.js`（后者需 Playwright，跑真引擎）。
 
 ## 部署与验证

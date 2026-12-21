@@ -1,7 +1,7 @@
 /* 英文检查过滤层的单测（不加载引擎）。运行：node test_english_check.mjs */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { capitalIssues, englishRuns, lintConfig, mergeCapitals, toIssue } from "./english_check.mjs";
+import { capitalIssues, englishRuns, lintConfig, mergeCapitals, toIssue, verbIssues } from "./english_check.mjs";
 
 const lint = (text, word, suggestions, kind = "Spelling") => {
   const start = text.indexOf(word);
@@ -66,4 +66,22 @@ test("句首又拼错：并成一条，改法直接大写", () => {
 test("im 给 I'm，ok 不提示", () => {
   assert.deepEqual(lint("yes im sorry", "im", ["i", "id"]).suggestions, ["I'm"]);
   assert.equal(lint("is ok now", "ok", ["okay"], "WordChoice"), null);
+});
+
+test("情态动词、people / they / we 后面的动词带 s：给原形", () => {
+  const fixes = (t) => verbIssues(t).map((i) => `${i.original}→${i.suggestions[0]}`);
+  assert.deepEqual(fixes("people needs to understand, but it could not reflects anything. it must needs satire. they has time"),
+    ["reflects→reflect", "needs→need", "needs→need", "has→have"]);
+  for (const ok of ["one of these people needs help", "people need this", "she could always see", "it needs people", "knowing people helps"])
+    assert.deepEqual(fixes(ok), [], ok);
+});
+
+test("只差大小写的专名、its a：要报；已收录的名字不报", () => {
+  const issue = (text, word, kind, suggestions) => toIssue(text, { start: text.indexOf(word), end: text.indexOf(word) + word.length, kind, suggestions });
+  const city = issue("blame beijing too much", "beijing", "Spelling", ["Beijing", "begging"]);
+  assert.deepEqual([city.suggestions, city.capital], [["Beijing"], true]);
+  assert.deepEqual(issue("good tv shows", "tv", "Spelling", ["ti", "to", "ta", "TV"]).suggestions, ["TV"]);
+  assert.equal(issue("ask lora now", "lora", "Spelling", ["Lora"]), null);
+  assert.equal(issue("Use @claude when", "claude", "Spelling", ["Claude"]), null);
+  assert.deepEqual(issue("its a crack", "its", "Punctuation", ["it's", "it has"]).suggestions, ["it's", "it has"]);
 });

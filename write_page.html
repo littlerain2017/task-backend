@@ -1274,7 +1274,7 @@
     </div>
     <div class="switch" title="停笔后检查刚写的那段英文，有问题的地方画蓝色波浪线，点一下看建议。在本机检查，稿子不会发出去">
       <span>英文检查</span>
-      <input type="checkbox" id="grammarToggle" onchange="setPref('grammar', this.checked); hideGramPop(); renderHighlights();" style="accent-color: var(--gold);">
+      <input type="checkbox" id="grammarToggle" onchange="setPref('grammar', this.checked); hideGramPop(); renderHighlights(); queueChapterGrammar();" style="accent-color: var(--gold);">
     </div>
   </div>
 
@@ -2640,6 +2640,7 @@ async function openDoc(name) {
   applyMarks();
   renderHighlights();
   // 高亮的锚点由 renderHighlights() 自己重新定位并自愈，这里不再做清理
+  queueChapterGrammar();
   renderCounts();
   renderSelect();
   setSync(data.readonly ? "只读（Word 文档请在电脑上编辑）" : "已就绪", "ok");
@@ -2909,7 +2910,7 @@ function mdSyntaxRanges(text) {
 /* MDSYNTAX_END */
 
 /* ===== 英文检查 =====
-   停笔后检查刚改过的段落。用的是 Harper（开源语法库），整个跑在浏览器后台线程里：
+   打开文档时查整章，停笔后查刚改过的段落。用的是 Harper（开源语法库），整个跑在浏览器后台线程里：
    不联网、不花钱、稿子不出设备。建议只画蓝色波浪线（gram 高亮层，零 DOM 改动），
    **她点了某个改法才动正文**，而且走 execCommand，⌘Z 能撤回。
    噪音过滤在 english_check.mjs。结果按段落原文缓存，段落一改，旧结果自然对不上、不再画。 */
@@ -2948,6 +2949,11 @@ function queueGrammar(block) {
   grammarTimer = setTimeout(runGrammar, GRAMMAR_IDLE_MS);
 }
 
+/** 整章排队。打开文档时也走这里：全在本地跑，不花钱，查过的段落有缓存。 */
+function queueChapterGrammar() {
+  editor.childNodes.forEach((n) => { if (n.nodeType === Node.ELEMENT_NODE) queueGrammar(n); });
+}
+
 /** 逐段检查。返回没查成的段数；另一轮正在跑时返回 null（那一轮会把新加的也查掉）。 */
 async function runGrammar() {
   if (grammarRunning) return null;
@@ -2979,7 +2985,7 @@ async function runGrammar() {
 async function checkChapterGrammar() {
   if (!current) return;
   if (prefs.grammar === false) { setSync("英文检查已关（阅读舒适度里打开）", "err"); return; }
-  editor.childNodes.forEach((n) => { if (n.nodeType === Node.ELEMENT_NODE && grammarWanted(n)) grammarPending.add(n); });
+  queueChapterGrammar();
   if (grammarPending.size) {
     clearTimeout(grammarTimer);
     setSync(englishChecker ? "正在检查英文…" : "正在加载英文检查（第一次约 8 MB）…", "busy");
