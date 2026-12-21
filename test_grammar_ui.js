@@ -8,7 +8,8 @@ const { chromium } = require('playwright');
 const NAME = '测试书/第01章.md';
 const MIXED = '人类的大脑的rewdaarding system彻底关闭,she adjust the 机器, omg Selina.';
 const STRUCK = '~~a speling here~~ 删掉的';
-const DOC = ['## 标题', MIXED, '纯中文段落。', STRUCK].join('\n');
+const LOWER = 'then she said hi. he left and i stayed.';
+const DOC = ['## 标题', MIXED, '纯中文段落。', STRUCK, LOWER].join('\n');
 const FIXED = DOC.replace('rewdaarding', 'rewarding');
 
 async function main() {
@@ -67,7 +68,7 @@ async function main() {
 
     posts.length = 0;
     await page.evaluate(() => checkChapterGrammar());
-    assert.deepEqual(await marks(), ['rewdaarding', 'adjust'], '人名、omg、删除线里的错都不画');
+    assert.deepEqual(await marks(), ['rewdaarding', 'adjust', 'then', 'he', 'i'], '人名、omg、删除线里的错都不画；句首小写要画');
     assert.deepEqual(posts.filter(p => !/docs\/list|docs\/changes|comments/.test(p)), [], '检查过程不向服务器发稿子');
     assert.equal(await content(), DOC, '画线不改正文');
     assert.equal(writes.length, 0);
@@ -95,10 +96,18 @@ async function main() {
     assert.equal(await content(), DOC, '撤销后恢复原文');
 
     // 「这个词不再提示」：同一个词以后都不画
-    await page.waitForFunction(() => (CSS.highlights.get('gram') || { size: 0 }).size === 2);
+    await page.waitForFunction(() => (CSS.highlights.get('gram') || { size: 0 }).size === 5);
     await clickWord('rewdaarding');
     await page.locator('#gpIgnore').click();
-    assert.deepEqual(await marks(), ['adjust']);
+    assert.deepEqual(await marks(), ['adjust', 'then', 'he', 'i']);
+
+    // 大小写全改：只动那三个字母，拼写和语法建议原样留着
+    await clickWord('then');
+    if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
+    await page.locator('#gpCaps').click();
+    assert.equal(await content(), DOC.replace(LOWER, 'Then she said hi. He left and I stayed.'));
+    for (let i = 0; i < 3; i++) await page.keyboard.press('ControlOrMeta+z');
+    assert.equal(await content(), DOC, '逐处撤回');
 
     // 停笔自动检查刚写的那一段
     await page.evaluate(() => {
@@ -112,7 +121,7 @@ async function main() {
     await page.locator('#grammarToggle').evaluate(el => el.click());
     assert.deepEqual(await marks(), [], '关掉开关，波浪线全部消失');
     assert.deepEqual(errors, []);
-    console.log('PASS: 按需加载、加载失败提示、真引擎检查、不外发稿子、单处修改、撤销、忽略、停笔自动检查、开关');
+    console.log('PASS: 按需加载、加载失败提示、真引擎检查、不外发稿子、单处修改、大小写全改、撤销、忽略、停笔自动检查、开关');
   } finally {
     await browser.close();
   }

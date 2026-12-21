@@ -8,7 +8,7 @@ const MAX_SUGGESTIONS = 3;
 
 /** 在她的稿子上实测误报多、或属于写法而非错误的规则。 */
 const OFF_RULES = [
-  "SentenceCapitalization", "OrthographicConsistency", "CapitalizePersonalPronouns",   // 混写时句首本来就小写
+  "SentenceCapitalization", "OrthographicConsistency", "CapitalizePersonalPronouns",   // 大小写由 capitalIssues 自己判断
   "AvoidCurses", "Wanna", "OhMyGod", "YeaToYeah", "Excellent", "Regionalisms",         // 口语和语气是她的
   "UnclosedQuotes", "QuoteSpacing", "Spaces", "EllipsisLength", "UseEllipsisCharacter",
   "Dashes", "CommaFixes", "OxfordComma", "DiscourseMarkers", "LongSentences",
@@ -19,8 +19,14 @@ const OFF_RULES = [
 const OFF_KINDS = new Set(["Capitalization", "Formatting", "Punctuation", "Readability", "Style", "Enhancement", "Regionalism"]);
 
 /** 她稿子里常用、但词典没有的小写词。其余的点一次「忽略」就记住。 */
-const KNOWN_WORDS = new Set(("ai omg ofc lol wtf wanna gonna gotta kinda yea yeah eww ugh haha vlog vlogs vlogger vloggers " +
+const KNOWN_WORDS = new Set(("ok ai omg ofc lol wtf wanna gonna gotta kinda yea yeah eww ugh haha vlog vlogs vlogger vloggers " +
   "livestream app apps emo ptsd ocd ipad iphone youtube tiktok maya lora biolab br md").split(" "));
+
+/** 引擎给不对建议、但她常打的缩写。 */
+const FIXED_SUGGESTIONS = { im: "I'm", ive: "I've" };
+/** 放在句首时整个大写，而不是只大写首字母（ai → AI，不是 Ai）。 */
+const ACRONYMS = new Set(["ai", "omg", "lol", "wtf", "ptsd", "ocd"]);
+const OWN_CASE = new Set(["ipad", "iphone"]);
 
 const REASONS = {
   Spelling: "拼写", Typo: "拼写", Agreement: "主谓或单复数不一致", Grammar: "语法", Repetition: "重复",
@@ -44,18 +50,74 @@ function looksDeliberate(word, before, after) {
     word.length < 2 || /[\d<\/]$/.test(before);
 }
 
+const CJK = "\\u3000-\\u303f\\u3400-\\u9fff\\uf900-\\ufaff\\uff00-\\uffef";
+const FILE_OR_DOMAIN_RE = /^(?:md|txt|docx?|pdf|png|jpe?g|gif|mp[34]|mov|js|py|html?|css|json|blend|com|cn|net|org|io|ai|app|tv|co)$/;
+const LOWER_WORD_RE = /(?<![A-Za-z0-9_@#\/\\'’-])[a-z][A-Za-z'’]*(?![A-Za-z0-9_\/\\=:@]|\.[A-Za-z0-9])/g;
+const PRONOUN_I_RE = /(?<![A-Za-z0-9_@#\/\\'’.&-])i(?=['’](?:m|ll|ve|d|re|s)\b|[ \t]+[A-Za-z]|[,.!?;…"”]+(?:\s|$)|$)/g;
+
+/** at 处的小写词，是不是一句英文的开头。
+    中文句子里夹的英文（「internet变成…」「体验pay for…」）不算；省略号后面接着说的不算；
+    "what?" she asked 这种引号后的转述也不算。 */
+export function startsEnglishSentence(text, at) {
+  const lead = text.slice(0, at).split(/\||<br\s*\/?>/).pop();          // 表格单元格、换行标签各算一行的开头
+  if (/--$/.test(lead)) return false;                                   // --ar 16:9 这类参数
+  const gap = lead.match(/[\s"'“”‘’「」『』*_#>()（）\[\]\-—–]*$/)[0];
+  const before = lead.slice(0, lead.length - gap.length);
+  if (before) {
+    // 句号后没空格：是她的习惯写法（that.maybe i），但 xx.md、google.com 不是新句子
+    if (!gap && /\.$/.test(before) && (!/[A-Za-z\u4e00-\u9fff)]{2}\.$/.test(before) ||
+        FILE_OR_DOMAIN_RE.test(text.slice(at).match(/^[a-z]+/)[0]))) return false;
+    if (!/[.!?。！？]$/.test(before) || /\.\.$/.test(before)) return false;
+    if (/^["'”’」』*]+\s/.test(gap)) return false;
+    if (/\b(?:e\.g|i\.e|etc|vs|mr|mrs|ms|dr|st|no|a\.m|p\.m)\.$/i.test(before)) return false;
+  }
+  const sentence = text.slice(at).match(/^[^.!?。！？…|]*/)[0];
+  const english = sentence.match(new RegExp(`^[^${CJK}]*`))[0];
+  const words = (english.match(/[A-Za-z][A-Za-z'’]*/g) || []).length;
+  // 整句英文：两个词以上；后面接着中文：四个词以上才当成英文句子
+  return words >= (english === sentence ? 2 : 4);
+}
+
+/** 句首小写、单独的 i。自己判断而不用引擎的规则：引擎不认识中英混写的句子边界，漏得多。 */
+export function capitalIssues(text) {
+  const out = [];
+  const add = (start, original, fixed) => out.push({
+    start, end: start + original.length, original, suggestions: [fixed], reason: "大小写", capital: true,
+    key: `cap:${text.slice(start, start + 30)}`,                        // 「忽略」只忽略这一处
+  });
+  for (const m of text.matchAll(LOWER_WORD_RE)) {
+    const lower = m[0].toLowerCase();
+    if (/^i(['’]|$)/.test(m[0]) || OWN_CASE.has(lower) || !startsEnglishSentence(text, m.index)) continue;
+    add(m.index, m[0], ACRONYMS.has(lower) ? m[0].toUpperCase() : m[0][0].toUpperCase() + m[0].slice(1));
+  }
+  for (const m of text.matchAll(PRONOUN_I_RE)) add(m.index, "i", "I");
+  return out;
+}
+
+/** 同一个词既要大写又有别的错（句首的 dont、lets）：并成一条，改法直接给大写的。 */
+export function mergeCapitals(issues, capitals) {
+  const hit = (c, i) => c.start < i.end && i.start < c.end;
+  const merged = issues.map((i) => capitals.some((c) => c.start === i.start && hit(c, i))
+    ? { ...i, suggestions: i.suggestions.map((s) => s.charAt(0).toUpperCase() + s.slice(1)) } : i);
+  return [...merged, ...capitals.filter((c) => !issues.some((i) => hit(c, i)))].sort((a, b) => a.start - b.start);
+}
+
 /** 一条原始结果 { start, end, kind, suggestions } → 给页面用的建议；不该提示就返回 null。 */
 export function toIssue(text, lint) {
   const { start, end, kind, suggestions } = lint;
   const original = text.slice(start, end);
-  const picks = [...new Set(suggestions)].filter((s) => s !== original).slice(0, MAX_SUGGESTIONS);
+  const fixed = FIXED_SUGGESTIONS[original.toLowerCase()];
+  const picks = fixed ? [fixed] : [...new Set(suggestions)].filter((s) => s !== original).slice(0, MAX_SUGGESTIONS);
   if (OFF_KINDS.has(kind) || !original.trim() || !picks.length || picks.some((s) => s.includes("*"))) return null;
   if (kind === "Spelling" || kind === "Typo") {
     if (looksDeliberate(original, text.slice(0, start), text.slice(end))) return null;
     if (picks.some((s) => regional(s) === regional(original))) return null;
   }
-  if (/^guys$/i.test(original)) return null;
-  return { start, end, original, suggestions: picks, reason: REASONS[kind] || "语法", spelling: kind === "Spelling" || kind === "Typo" };
+  if (/^guys$/i.test(original) || KNOWN_WORDS.has(original.toLowerCase())) return null;
+  const spelling = kind === "Spelling" || kind === "Typo";
+  // key：点「不再提示」时记住什么。拼写记这个词本身，到哪都不提示；其余记这一种改法
+  return { start, end, original, suggestions: picks, reason: REASONS[kind] || "语法", spelling,
+           key: spelling ? original.toLowerCase() : `${original}→${picks[0]}` };
 }
 
 /** harper: index.js 的导出；binary: slimBinary。返回 (段落) => 建议列表，位置按整段算。 */
@@ -78,6 +140,6 @@ export async function createChecker(harper, binary) {
         if (issue) out.push(issue);
       }
     }
-    return out;
+    return mergeCapitals(out, capitalIssues(text));
   };
 }

@@ -1,7 +1,7 @@
 /* 英文检查过滤层的单测（不加载引擎）。运行：node test_english_check.mjs */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { englishRuns, lintConfig, toIssue } from "./english_check.mjs";
+import { capitalIssues, englishRuns, lintConfig, mergeCapitals, toIssue } from "./english_check.mjs";
 
 const lint = (text, word, suggestions, kind = "Spelling") => {
   const start = text.indexOf(word);
@@ -39,4 +39,31 @@ test("语法错误保留，删除类建议给空串", () => {
 });
 test("只关引擎里真实存在的规则", () => {
   assert.deepEqual(lintConfig({ AvoidCurses: null, SpellCheck: null }), { AvoidCurses: false, SpellCheck: null });
+});
+
+const caps = (text) => capitalIssues(text).map((i) => `${i.original}→${i.suggestions[0]}`);
+test("句首小写和单独的 i 要改", () => {
+  assert.deepEqual(caps("omg he's dead. he left"), ["omg→OMG", "he→He"]);
+  assert.deepEqual(caps("可以pay for other to do that.maybe i just dont"), ["maybe→Maybe", "i→I"]);
+  assert.deepEqual(caps("启动。it stopped working"), ["it→It"]);
+  assert.deepEqual(caps("she knew i'm ok, so am i."), ["she→She", "i→I", "i→I"]);
+  assert.deepEqual(caps("| 0-5s | omg it works! |"), ["omg→OMG"]);
+});
+test("中文句子里夹的英文不动", () => {
+  for (const t of ["internet变成一个逃避的乌托邦,real life的体验", "所谓的content-creator. 不过", "他是i人", "用vlog记录", "youtube"])
+    assert.deepEqual(caps(t), [], t);
+});
+test("省略号、引号后的转述、文件名、网址、参数、缩写不动", () => {
+  for (const t of ["Well… then nothing happened", "Wait... what is it", '"What?" she asked him', "See notes.md for more", "Open google.com in it",
+                   "--ar 16:9 --v 7", "He came at 5 p.m. and left", "Use e.g. the red one", "He said.she_said is a name"])
+    assert.deepEqual(caps(t), [], t);
+});
+test("句首又拼错：并成一条，改法直接大写", () => {
+  const text = "dont know it";
+  const got = mergeCapitals([toIssue(text, { start: 0, end: 4, kind: "Spelling", suggestions: ["don't"] })], capitalIssues(text));
+  assert.deepEqual(got.map((i) => i.suggestions), [["Don't"]]);
+});
+test("im 给 I'm，ok 不提示", () => {
+  assert.deepEqual(lint("yes im sorry", "im", ["i", "id"]).suggestions, ["I'm"]);
+  assert.equal(lint("is ok now", "ok", ["okay"], "WordChoice"), null);
 });

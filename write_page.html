@@ -1146,6 +1146,7 @@
   <div id="gramPop" role="dialog" aria-label="英文修改建议">
     <div class="gp-line"><s id="gpFrom"></s><span class="gp-why" id="gpWhy"></span></div>
     <div class="gp-actions" id="gpFixes"></div>
+    <button class="btn" id="gpCaps" hidden></button>
     <button class="btn gp-ghost" id="gpIgnore">忽略</button>
   </div>
 
@@ -2922,8 +2923,6 @@ let grammarTimer = null;
 let grammarRunning = false;
 let englishChecker = null;          // Promise<(text) => issues>，第一次用到才下载（约 8 MB，之后走缓存）
 const grammarIgnored = new Set(JSON.parse(localStorage.getItem("writing_grammar_ignore") || "[]"));
-/** 拼写：忽略的是这个词本身（人名、自造词），到哪都不再提示；语法：只忽略这一种改法 */
-const gramKey = (i) => i.spelling ? i.original.toLowerCase() : `${i.original}→${i.suggestions[0]}`;
 
 function loadEnglishChecker() {
   if (!englishChecker) {
@@ -3009,7 +3008,7 @@ function grammarSpans(text) {
   while ((m = STRIKE_RE.exec(text))) strikes.push([m.index, m.index + m[0].length]);
   const out = [];
   issues.forEach((issue) => {
-    if (grammarIgnored.has(gramKey(issue))) return;
+    if (grammarIgnored.has(issue.key)) return;
     const a = issue.start, b = issue.end;
     if (strikes.some(([x, y]) => a < y && b > x)) return;
     out.push({ a, b, issue });
@@ -3048,6 +3047,9 @@ function showGramPop(block, hit) {
     btn.addEventListener("click", () => applyGrammar(s));
     return btn;
   }));
+  const capitals = hit.issue.capital ? capitalTargets().length : 0;
+  $("gpCaps").hidden = capitals < 2;
+  $("gpCaps").textContent = `标出的 ${capitals} 处大小写全改`;
   $("gpIgnore").textContent = hit.issue.spelling ? "这个词不再提示" : "忽略";
   gramPopState = { block, text: block.textContent, hit };
   pop.classList.add("open");
@@ -3067,26 +3069,50 @@ function applyGrammar(suggestion) {
     return;
   }
   if (current && current.readonly) { setSync("只读文件不能改", "err"); return; }
-  const r = rangeInBlock(st.block, st.hit.a, st.hit.b);
-  if (!r) return;
   editor.focus();
+  if (replaceInBlock(st.block, st.hit.a, st.hit.b, suggestion)) setSync("已改（⌘Z 可撤回）", "ok");
+}
+
+function replaceInBlock(block, a, b, text) {
+  const r = rangeInBlock(block, a, b);
+  if (!r) return false;
   const sel = document.getSelection();
   sel.removeAllRanges();
   sel.addRange(r);
-  if (suggestion) document.execCommand("insertText", false, suggestion);
-  else document.execCommand("delete");
-  setSync("已改（⌘Z 可撤回）", "ok");
+  return text ? document.execCommand("insertText", false, text) : document.execCommand("delete");
+}
+
+/** 本章已标出的大小写问题。改法唯一（首字母大写），所以只有这一类给「全改」。 */
+function capitalTargets() {
+  const out = [];
+  editor.childNodes.forEach((block) => {
+    if (block.nodeType !== Node.ELEMENT_NODE || isNote(block)) return;
+    grammarSpans(block.textContent).forEach((g) => { if (g.issue.capital) out.push({ block, ...g }); });
+  });
+  return out;
+}
+
+function applyAllCapitals() {
+  hideGramPop();
+  if (!current || current.readonly) { setSync("只读文件不能改", "err"); return; }
+  const top = window.scrollY;
+  editor.focus();
+  // 大小写不改变长度，前面的替换不会挪动后面的位置
+  const done = capitalTargets().filter((g) => replaceInBlock(g.block, g.a, g.b, g.issue.suggestions[0])).length;
+  window.scrollTo(0, top);
+  setSync(`已改 ${done} 处大小写（⌘Z 一次撤一处）`, "ok");
 }
 
 function ignoreGrammar() {
   const st = gramPopState;
   hideGramPop();
   if (!st) return;
-  grammarIgnored.add(gramKey(st.hit.issue));
+  grammarIgnored.add(st.hit.issue.key);
   localStorage.setItem("writing_grammar_ignore", JSON.stringify([...grammarIgnored].slice(-500)));
   renderHighlights();
 }
 
+$("gpCaps").addEventListener("click", applyAllCapitals);
 $("gpIgnore").addEventListener("click", ignoreGrammar);
 // mousedown 时别让编辑器失焦，否则按钮一按选区就没了
 $("gramPop").addEventListener("mousedown", (e) => e.preventDefault());
