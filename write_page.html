@@ -463,6 +463,23 @@
   .fn-def::before { margin-right: 0.3em; }
   .fn.lost::before { color: var(--red); }
   .line.fnote { font-size: 0.9em; color: var(--ink-soft); }
+  /* 右侧有地方时（layoutFootnotes 判断），脚注直接写在那句话旁边，换个颜色，不编号 */
+  #editor.fn-side { position: relative; }
+  #editor.fn-side .fn-ref::before { content: "•"; color: transparent; margin: 0 -0.25em; }
+  #editor.fn-side .line.fnote:not(.stray) {
+    position: absolute;
+    left: calc(100% - var(--side, 8ch) + 46px);
+    width: var(--fn-w);
+    min-height: 1.6em;
+    margin: 0;
+    padding: 0;
+    color: var(--hl-violet, #b6a0da);
+    line-height: 1.6;
+  }
+  #editor.fn-side .line.fnote:not(.stray) .fn-def::before { content: none; }
+  #editor.fn-side.focus-on .line.fnote.dim { opacity: 0.6; }
+  #fnArrows { position: absolute; width: 1px; height: 1px; overflow: visible; pointer-events: none; }
+  #fnArrows path { fill: none; stroke: var(--hl-violet, #b6a0da); stroke-width: 1.2; stroke-linecap: round; stroke-linejoin: round; opacity: 0.65; }
   #fnPop p { margin: 0 0 6px; line-height: 1.7; white-space: pre-wrap; word-break: break-word; max-height: 40vh; overflow-y: auto; }
   #gramPop, #fnPop {
     position: fixed;
@@ -1137,7 +1154,7 @@
             <button onclick="runMore(togglePrefs)">阅读舒适度 ⌘D</button>
             <hr>
             <button onclick="runMore(newDoc)">新建章节</button>
-            <button onclick="runMore(addFootnote)">插入脚注 ⌘⌥F</button>
+            <button onclick="runMore(addFootnote)">在旁边写脚注 ⌘⌥F</button>
             <button onclick="runMore(checkChapterGrammar)">检查本章英文</button>
             <button onclick="runMore(copyDoc)">复制全文</button>
             <button onclick="runMore(shareBook)">分享这本书</button>
@@ -1160,6 +1177,7 @@
   <main id="editor" contenteditable="true" spellcheck="false"></main>
 
   <!-- 英文修改建议卡。必须放在 #editor 外面：编辑器里的每个节点都会被存成正文 -->
+  <svg id="fnArrows" aria-hidden="true"><path id="fnPath"/></svg>
   <div id="fnPop" role="dialog" aria-label="脚注">
     <p id="fnText"></p>
     <button class="btn" id="fnEdit">去改</button>
@@ -1926,7 +1944,8 @@ function reclassify() {
   }
   nodes.forEach((node, i) => {
     const kind = script ? SCRIPT_CLASS[types[i]] : classify(node.textContent);
-    const cls = ("line " + kind).trim();
+    const stray = kind === "fnote" && !footnoteRef((FN_DEF_RE.exec(node.textContent) || [])[1]);   // 角标已删：留在章末，不摆到旁边
+    const cls = ("line " + kind + (stray ? " stray" : "")).trim();
     const keepDim = node.classList.contains("dim") ? " dim" : "";
     if (node.className !== cls + keepDim) node.className = cls + keepDim;
   });
@@ -2876,7 +2895,53 @@ function renumberFootnotes() {
     show(el, order.get(id), !defs.has(id));
   });
   footnoteDefs().forEach((el) => show(el, order.get(el.dataset.id) || "正文里已删", !order.has(el.dataset.id)));
+  layoutFootnotes();
 }
+
+/** 从旁边那句话画一条线，沿着两行字中间的空隙走到正文里的角标，箭头朝上指着它。坐标都相对 origin。 */
+function footnoteArrow(ref, note, origin, lanes) {
+  const a = ref.getBoundingClientRect(), b = note.getBoundingClientRect();
+  const x = (a.left + a.right) / 2 - origin.left, base = a.bottom - origin.top;
+  const row = Math.round(base), lane = lanes.get(row) || 0, y = base + 6 + lane * 3;   // 同一行有几条，线就错开几格
+  lanes.set(row, lane + 1);
+  const nx = b.left - origin.left - 6, ny = b.top - origin.top + parseFloat(getComputedStyle(note).lineHeight) / 2;
+  const tip = base - 5, turn = Math.max(x + 6, nx - 30);
+  return `M${nx},${ny} C${nx - 16},${ny} ${nx - 10},${y} ${turn},${y} L${x + 5},${y} Q${x},${y} ${x},${tip}` +
+    ` M${x - 3.5},${tip + 4} L${x},${tip} L${x + 3.5},${tip + 4}`;
+}
+
+const FN_SIDE_MIN = 150, FN_SIDE_MAX = 280;      // 右侧空白不到 150px 就不放旁边，退回章末＋点角标弹出
+
+/** 把脚注摆到它那句话旁边。只改样式：在稿子里它们仍然排在章末。 */
+function layoutFootnotes() {
+  const defs = footnoteDefs(), box = editor.getBoundingClientRect();
+  const side = parseFloat(getComputedStyle(editor.firstElementChild || editor).paddingRight) || 0;
+  const room = document.documentElement.clientWidth - (box.right - side) - 62;
+  const beside = defs.length > 0 && room >= FN_SIDE_MIN;
+  editor.classList.toggle("fn-side", beside);
+  defs.forEach((d) => { d.parentNode.style.top = ""; });
+  $("fnPath").setAttribute("d", "");
+  if (!beside) return;
+  editor.style.setProperty("--fn-w", Math.min(room, FN_SIDE_MAX) + "px");
+  $("fnArrows").style.left = box.left + window.scrollX + "px";
+  $("fnArrows").style.top = box.top + window.scrollY + "px";
+  let free = 0, arrows = "";
+  const placed = new Set(), lanes = new Map();
+  editor.querySelectorAll(".fn-ref").forEach((ref) => {
+    const def = footnoteDef(ref.dataset.id);
+    if (!def || placed.has(def)) return;
+    placed.add(def);
+    const line = def.parentNode;
+    const want = ref.getBoundingClientRect().bottom - box.top - parseFloat(getComputedStyle(line).lineHeight) * 0.75;
+    const top = Math.max(want, free);                 // 挨得太近就往下让，不叠在一起
+    line.style.top = top + "px";
+    free = top + line.offsetHeight + 8;
+    arrows += footnoteArrow(ref, line, box, lanes);
+  });
+  $("fnPath").setAttribute("d", arrows);
+}
+new ResizeObserver(() => layoutFootnotes()).observe(editor);
+window.addEventListener("resize", layoutFootnotes);
 
 /** 粘贴、手打、划删除线之后，正文里会出现没包成角标的 [^1]，在这里补上。走 execCommand，撤销栈不断。 */
 function wrapRawFootnotes() {
@@ -2969,7 +3034,7 @@ function goToFootnote(id) {
   const line = def.parentNode;
   editor.focus({ preventScroll: true });
   setCaret(line, line.textContent.length);
-  line.scrollIntoView({ behavior: "smooth", block: "center" });
+  line.scrollIntoView({ behavior: "smooth", block: editor.classList.contains("fn-side") ? "nearest" : "center" });
 }
 
 function backToText(id) {
@@ -2982,7 +3047,7 @@ function backToText(id) {
   const sel = document.getSelection();
   sel.removeAllRanges();
   sel.addRange(r);
-  ref.parentNode.scrollIntoView({ behavior: "smooth", block: "center" });
+  ref.parentNode.scrollIntoView({ behavior: "smooth", block: editor.classList.contains("fn-side") ? "nearest" : "center" });
 }
 
 function hideFnPop() { $("fnPop").classList.remove("open"); }
@@ -3000,7 +3065,8 @@ function showFnPop(ref) {
 
 document.addEventListener("click", (e) => {
   const tag = e.target.closest && e.target.closest("#editor .fn");
-  if (tag && tag.classList.contains("fn-ref")) showFnPop(tag);
+  if (tag && tag.classList.contains("fn-ref") && editor.classList.contains("fn-side")) goToFootnote(tag.dataset.id);
+  else if (tag && tag.classList.contains("fn-ref")) showFnPop(tag);
   else if (!e.target.closest("#fnPop")) hideFnPop();
   if (tag && tag.classList.contains("fn-def")) backToText(tag.dataset.id);
 });

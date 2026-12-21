@@ -123,8 +123,21 @@
     text-decoration-thickness: 1.5px;
     color: var(--muted);
   }
-  .fn { font-size: 0.8em; line-height: 0; vertical-align: super; padding: 0.6em 0.5em; margin: 0 -0.38em; color: var(--gold); cursor: pointer; }
-  .fnotes { margin-top: 3em; padding-top: 1.4em; border-top: 1px solid var(--gold-line, rgba(211, 178, 92, 0.18)); font-size: 0.9em; }
+  .fn { font-size: 0.8em; line-height: 0; position: relative; top: -0.45em; padding: 0 0.25em; color: #b6a0da; }
+  /* 脚注写在那句话旁边、箭头指回去；窄屏放不下，就跟在那段下面 */
+  .script { position: relative; }
+  .with-side { display: flex; flex-direction: column; }
+  .side-notes { order: 2; margin: 2px var(--side) 10px; color: #b6a0da; font-size: 0.9em; line-height: 1.6; word-break: break-word; }
+  .side-notes div::before { content: "↑ "; }
+  #fnArrows { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; pointer-events: none; }
+  #fnArrows path { fill: none; stroke: #b6a0da; stroke-width: 1.2; stroke-linecap: round; stroke-linejoin: round; opacity: 0.65; }
+  @media (min-width: 1100px) {
+    .with-side { display: block; }
+    .with-side .fn { color: transparent; }   /* 有箭头指着，不用再画点 */
+    .side-notes { float: right; clear: right; width: 210px; margin: 0 calc(var(--side) - 256px) 0 0; }
+    .side-notes div { margin-bottom: 8px; }
+    .side-notes div::before { content: none; }
+  }
   .para.commentable { cursor: text; }
   .para .add-note {
     position: absolute; left: calc(var(--side) - 30px); top: 50%; transform: translateY(-50%);
@@ -290,15 +303,28 @@ function renderChapter(name, chap, comments) {
   h.textContent = chap.title;
   wrap.appendChild(h);
 
-  // 脚注：编号按正文出现顺序排；没人引用的、没写内容的不给读者看
+  // 脚注：写在那句话旁边；没人引用的、没写内容的不给读者看
   const lines = chap.content.split("\n"), notes = new Map(), order = [];
   lines.forEach((l) => { const d = FN_DEF_RE.exec(l); if (d && d[2].trim()) notes.set(d[1], l.trim()); });
   lines.forEach((l) => {
     if (FN_DEF_RE.test(l) || NOTE_RE.test(l)) return;
     for (const m of l.matchAll(FN_REF_RE)) if (notes.has(m[1]) && !order.includes(m[1])) order.push(m[1]);
   });
-  const withRefs = (html) => html.replace(FN_REF_RE, (_, id) =>
-    order.includes(id) ? `<span class="fn" data-to="def-${id}" id="ref-${id}">${order.indexOf(id) + 1}</span>` : "");
+  const withRefs = (html) => html.replace(FN_REF_RE, (_, id) => (order.includes(id) ? '<span class="fn" data-id="' + id + '">•</span>' : ""));
+  const shown = new Set();
+  const sideNotes = (line) => {
+    const ids = [...line.matchAll(FN_REF_RE)].map((m) => m[1]).filter((id) => order.includes(id) && !shown.has(id));
+    const box = document.createElement("div");
+    box.className = "side-notes";
+    [...new Set(ids)].forEach((id) => {
+      shown.add(id);
+      const d = document.createElement("div");
+      d.dataset.id = id;
+      d.innerHTML = withRefs(renderInline(FN_DEF_RE.exec(notes.get(id))[2]));
+      box.appendChild(d);
+    });
+    return box.childNodes.length ? box : null;
+  };
   const commentable = (p, text) => {
     p.classList.add("commentable");
     const btn = document.createElement("span");
@@ -319,24 +345,15 @@ function renderChapter(name, chap, comments) {
     if (text === "") { p.innerHTML = "&nbsp;"; wrap.appendChild(p); return; }
     p.innerHTML = withRefs(renderInline(text));
     if (!p.classList.contains("rule")) commentable(p, text);
-    wrap.appendChild(p);
+    const side = sideNotes(line);
+    if (side) {
+      const row = document.createElement("div");
+      row.className = "with-side";
+      row.append(side, p);
+      wrap.appendChild(row);
+    } else wrap.appendChild(p);
     (byPara[text] || []).forEach((c) => wrap.appendChild(renderNote(name, c)));
   });
-
-  if (order.length) {
-    const box = document.createElement("div");
-    box.className = "fnotes";
-    order.forEach((id, i) => {
-      const text = notes.get(id), p = document.createElement("div");
-      p.className = "para";
-      p.id = "def-" + id;
-      p.innerHTML = `<span class="fn" data-to="ref-${id}" title="回到正文">${i + 1}</span> ` + withRefs(renderInline(FN_DEF_RE.exec(text)[2]));
-      commentable(p, text);
-      box.appendChild(p);
-      (byPara[text] || []).forEach((c) => box.appendChild(renderNote(name, c)));
-    });
-    wrap.appendChild(box);
-  }
 
   if (orphans.length) {
     const sep = document.createElement("div");
@@ -351,6 +368,7 @@ function renderChapter(name, chap, comments) {
 
   $("main").innerHTML = "";
   $("main").appendChild(wrap);
+  drawFootnoteArrows();
   window.scrollTo(0, 0);
 }
 
@@ -420,10 +438,32 @@ const NOTE_RE = /^\s*<!--\s*批注\s*(@\S+)?\s*(✓)?\s*(?:#([\w-]+))?\s*(.*?)\s
 // 脚注，与写作页同一套：正文 [^1]，章末 [^1]: 内容
 const FN_REF_RE = /\[\^([A-Za-z0-9_-]+)\]/g;
 const FN_DEF_RE = /^\s*\[\^([A-Za-z0-9_-]+)\]:\s?(.*)$/;
-document.addEventListener("click", (e) => {
-  const tag = e.target.closest(".fn[data-to]"), to = tag && document.getElementById(tag.dataset.to);
-  if (to) to.scrollIntoView({ behavior: "smooth", block: "center" });
-});
+
+/** 与写作页同一个函数。从旁边那句话画一条线，沿着两行字中间的空隙走到正文里的角标，箭头朝上指着它。坐标都相对 origin。 */
+function footnoteArrow(ref, note, origin, lanes) {
+  const a = ref.getBoundingClientRect(), b = note.getBoundingClientRect();
+  const x = (a.left + a.right) / 2 - origin.left, base = a.bottom - origin.top;
+  const row = Math.round(base), lane = lanes.get(row) || 0, y = base + 6 + lane * 3;   // 同一行有几条，线就错开几格
+  lanes.set(row, lane + 1);
+  const nx = b.left - origin.left - 6, ny = b.top - origin.top + parseFloat(getComputedStyle(note).lineHeight) / 2;
+  const tip = base - 5, turn = Math.max(x + 6, nx - 30);
+  return `M${nx},${ny} C${nx - 16},${ny} ${nx - 10},${y} ${turn},${y} L${x + 5},${y} Q${x},${y} ${x},${tip}` +
+    ` M${x - 3.5},${tip + 4} L${x},${tip} L${x + 3.5},${tip + 4}`;
+}
+
+function drawFootnoteArrows() {
+  const wrap = document.querySelector(".script");
+  if (!wrap) return;
+  let svg = document.getElementById("fnArrows");
+  if (svg) svg.remove();
+  if (!window.matchMedia("(min-width: 1100px)").matches) return;
+  const box = wrap.getBoundingClientRect(), lanes = new Map();
+  const d = [...wrap.querySelectorAll(".side-notes div")].map((n) =>
+    footnoteArrow(wrap.querySelector(`.para .fn[data-id="${n.dataset.id}"]`), n, box, lanes)).join("");
+  if (d) wrap.insertAdjacentHTML("beforeend", `<svg id="fnArrows" aria-hidden="true"><path d="${d}"/></svg>`);
+}
+window.addEventListener("resize", drawFootnoteArrows);
+if (document.fonts) document.fonts.ready.then(drawFootnoteArrows);
 
 function noteDecode(t) {
   return t.replace(/\\(n|\\|>)/g, (m, c) => (c === "n" ? "\n" : c === "\\" ? "\\" : ">"));

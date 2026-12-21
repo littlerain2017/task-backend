@@ -77,15 +77,31 @@ async function editorFlow(browser) {
   await page.waitForFunction(() => !dirty, null, { timeout: 10000 });
   assert.equal(state.writes.at(-1), two, '照常保存');
 
-  // 点角标看内容；点章末的号码回正文
+  // 宽屏：写在那句话旁边，不叠在一起，每条有箭头；点角标直接进去写
+  const side = await page.evaluate(() => {
+    const text = editor.childNodes[1], right = text.getBoundingClientRect().right - parseFloat(getComputedStyle(text).paddingRight);
+    return footnoteDefs().map(d => { const r = d.parentNode.getBoundingClientRect(), a = footnoteRef(d.dataset.id).getBoundingClientRect();
+      return { beside: r.left > right && r.right <= innerWidth, dy: Math.abs(r.top + 12 - a.bottom), top: r.top, bottom: r.bottom }; });
+  });
+  assert.ok(side.every(s => s.beside && s.dy < 30), JSON.stringify(side));
+  assert.ok(side[1].top >= side[0].bottom, '不叠');
+  assert.equal(await page.evaluate(() => $('fnPath').getAttribute('d').split('Q').length - 1), 2, '两条箭头');
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
+  await clickTag('.fn-ref', 1);
+  assert.equal(await page.evaluate(() => caretBlock().textContent), '[^1]: 旧式拉线灯');
+
+  // 窄屏放不下：点角标弹出内容；点章末的号码回正文
+  await page.setViewportSize({ width: 800, height: 900 });
+  await page.waitForFunction(() => !editor.classList.contains('fn-side') && !$('fnPath').getAttribute('d'));
   await clickTag('.fn-ref', 1);
   assert.equal(await page.locator('#fnText').innerText(), '旧式拉线灯');
-  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
   await page.locator('#fnEdit').click();
   assert.equal(await page.evaluate(() => caretBlock().textContent), '[^1]: 旧式拉线灯');
   await page.waitForTimeout(600);   // 等平滑滚动停下
   await clickTag('.fn-def', 0);
   assert.match(await page.evaluate(() => caretBlock().textContent), /^她走进房间/);
+  await page.setViewportSize({ width: 1200, height: 900 });
+  await page.waitForFunction(() => editor.classList.contains('fn-side'));
 
   // 退格：有内容的脚注删不掉号码；角标一次退格删掉，写过的内容留着
   await page.evaluate(() => { const l = footnoteDef('1').parentNode; editor.focus(); setCaret(l, footnoteDef('1').textContent.length); });
@@ -152,11 +168,14 @@ async function sharePage(browser) {
   });
   const text = await page.locator('#main').innerText();
   assert.ok(!text.includes('[^') && !text.includes('没人引用'), text);
-  assert.deepEqual(await page.locator('.para > .fn').allInnerTexts(), ['1', '2', '1', '2']);
-  assert.deepEqual((await page.locator('.fnotes .para').allInnerTexts()).map(t => t.replace(/[\s＋]+/g, '')), ['1拉线灯', '2木门']);
-  assert.equal(await page.locator('.fnotes .note').count(), 1, '脚注上的留言还在');
-  await page.locator('.fn').first().click();
+  assert.deepEqual(await page.locator('.side-notes div').allInnerTexts(), ['拉线灯', '木门']);
+  assert.equal(await page.locator('#fnArrows path').count(), 1);
   if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT.replace('.png', '_share.png') });
+  await page.setViewportSize({ width: 390, height: 700 });
+  await page.waitForFunction(() => !document.getElementById('fnArrows'));
+  const order = await page.evaluate(() => { const [n] = document.querySelectorAll('.side-notes'); return n.getBoundingClientRect().top >= n.nextSibling.getBoundingClientRect().bottom; });
+  assert.ok(order, '手机上跟在那段下面');
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT.replace('.png', '_share_m.png') });
   assert.deepEqual(state.errors.filter(e => !/bookInfo|share/i.test(e)), []);
 }
 
@@ -165,6 +184,6 @@ async function sharePage(browser) {
   try {
     const results = await Promise.allSettled([editorFlow(browser), sharePage(browser)]);
     results.forEach((r, i) => { if (r.status === 'rejected') { console.error(['写作页', '分享页'][i], r.reason); process.exitCode = 1; } });
-    if (!process.exitCode) console.log('PASS: 插入、编号重排、弹出查看、来回跳、退格与撤销、剪切粘贴、手打、不计字数、保存重开、分享页');
+    if (!process.exitCode) console.log('PASS: 插入、写在旁边、箭头、窄屏弹出、来回跳、退格与撤销、剪切粘贴、手打、不计字数、保存重开、分享页');
   } finally { await browser.close(); }
 })();
